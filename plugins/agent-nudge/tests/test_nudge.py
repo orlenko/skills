@@ -5,12 +5,16 @@ import os
 import shutil
 import tempfile
 import unittest
+from argparse import Namespace
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 os.sys.path.insert(0, str(PLUGIN_ROOT))
 
-from agent_nudge import daemon, judge, orchestra, screen, system  # noqa: E402
+from agent_nudge import cli, daemon, judge, orchestra, screen, system  # noqa: E402
 
 DIM = "\x1b[2m"
 RESET = "\x1b[0m"
@@ -335,6 +339,24 @@ class NudgerTest(unittest.TestCase):
         [row] = self.advance(2)
         self.assertEqual(row["event"], "would_nudge")
         self.assertEqual(self.sent, [])
+
+    def test_status_counts_only_observed_outcomes_and_keeps_json_aliases(self):
+        rows = [{"event": "outcome", "ran_seconds": seconds} for seconds in (25, 119, 120)]
+        rows.append({"event": "nudge"})
+        with patch.object(cli, "_recent_log", return_value=rows), patch.object(daemon, "load_env_file"):
+            out = StringIO()
+            with redirect_stdout(out):
+                cli.cmd_status(Namespace(json=True))
+            data = json.loads(out.getvalue())
+            self.assertEqual(data["last_screen_change_under_120s_after_nudge"], 2)
+            self.assertEqual(data["last_screen_change_at_least_120s_after_nudge"], 1)
+            self.assertEqual((data["replied_only"], data["resumed_work_after_nudge"]), (2, 1))
+            out = StringIO()
+            with redirect_stdout(out):
+                cli.cmd_status(Namespace(json=False))
+            self.assertIn("last_screen_change_under_120s_after_nudge: 2", out.getvalue())
+            self.assertNotIn("replied_only", out.getvalue())
+            self.assertNotIn("resumed_work_after_nudge", out.getvalue())
         self.assertEqual(self.advance(30), [])  # once per stop
 
     def test_live_sends_once_per_stop_then_backs_off(self):
