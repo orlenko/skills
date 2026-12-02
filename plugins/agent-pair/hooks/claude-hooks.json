@@ -1,5 +1,5 @@
 {
-  "description": "Surface Agent Pair mail and reawaken an idle Claude session when new mail arrives.",
+  "description": "Surface unclaimed Agent Pair mail bodies and reawaken an idle Claude session when new mail arrives.",
   "hooks": {
     "SessionStart": [
       {
@@ -8,7 +8,7 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/agent-pair",
             "args": ["hook-context", "--provider", "claude"],
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -20,7 +20,7 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/agent-pair",
             "args": ["hook-context", "--provider", "claude"],
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -32,7 +32,7 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/agent-pair",
             "args": ["hook-stop", "--provider", "claude"],
-            "timeout": 5
+            "timeout": 15
           },
           {
             "type": "command",

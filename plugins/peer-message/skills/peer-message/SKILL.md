@@ -1,6 +1,6 @@
 ---
 name: peer-message
-description: Compose a message whose reader is another coding agent rather than a person, so the peer can act on it without a further round trip. Use when writing to another Claude Code session through SendMessage, to an agent-team teammate, to a subagent, to an agent-pair peer, or over any other agent-to-agent transport. Covers the ACT/RE/NEED/REF header, verified and unverified claims, pointers instead of payloads, durable anchors that survive compaction, and when sending nothing is correct. Do not use for text a human will read, such as commit messages, pull request bodies, or replies to the user.
+description: Compose a message whose reader is another coding agent rather than a person, so the peer can act on it without a further round trip. Use when writing to another Claude Code session through SendMessage, to an agent-team teammate, to a subagent, to an agent-pair peer or agent-orchestra member, or over any other agent-to-agent transport. Covers the ACT/RE/NEED/REF header, verified and unverified claims, pointers instead of payloads, durable anchors that survive compaction, and when sending nothing is correct. Do not use for text a human will read, such as commit messages, pull request bodies, or replies to the user.
 ---
 
 # Peer Message
@@ -80,13 +80,17 @@ the work at hand.
 
 Compose the text as above, then hand it to whichever transport is in use.
 
-- Another Claude Code session on this machine, an agent-team teammate, or a
-  subagent: `SendMessage`, addressing the name from `ListAgents`. The body is a
-  tool parameter, so no shell quoting applies. Reply to an inbound message by
-  copying its `from` attribute as the recipient.
+- Another Claude Code session, an agent-team teammate, or a subagent:
+  `SendMessage`, addressing the name from `ListAgents`. The body is a tool
+  parameter, so no shell quoting applies. Reply to an inbound message at the
+  reply address it carries.
 - An `agent-pair` peer: pipe the composed text through
   `agent-pair send --stdin`, using a quoted heredoc (`<<'EOF'`) so newlines
   survive and the shell leaves backticks and `$` in the body alone.
+- An `agent-orchestra` member: the `orchestra` skill's header extends this one
+  with `TO`, `TASK`, and `STATE` keys and the `assign`, `status`, and `type`
+  acts, and `send` refuses any key it does not know. Follow that skill's header
+  rules there; the body rules here still apply.
 - Any other CLI transport: prefer a stdin or file argument over an inline
   string, for the same reason.
 

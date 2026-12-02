@@ -172,8 +172,9 @@ in a single-use `ap1.` invite; no central relay or account is required.
 
 Claude Code v2.1.224 added cross-session messaging: `ListAgents` and
 `SendMessage` reach your other local Claude Code sessions over a per-session
-socket, on by default, with no plugin. For two Claude sessions on one machine
-that is the lighter path, and `agent-pair` no longer claims that case.
+socket, on by default, with no plugin, and reach Remote Control sessions on
+other machines through Anthropic's servers. For two Claude sessions on one
+machine that is the lighter path, and `agent-pair` no longer claims that case.
 
 Use `agent-pair` when at least one of these holds:
 
@@ -184,6 +185,9 @@ Use `agent-pair` when at least one of these holds:
   third party in the data path and either side able to initiate.
 - **Lifecycle.** Delivery states and a claim-and-finish inbox, rather than
   fire-and-forget text.
+
+For more than two sessions, or tasks that are assigned and tracked, use
+[Agent Orchestra](#agent-orchestra). A pair needs no hub.
 
 [`docs/agent-pair-transport-comparison.md`](docs/agent-pair-transport-comparison.md)
 compares it against Claude Code cross-session messaging and
@@ -197,11 +201,12 @@ Current scope:
 - Delivery states: queued, delivered to the peer monitor, and handled.
 - Local-first `finish` and `close`. Both complete without the peer, and the
   monitor delivers the deferred notice once the peer is reachable again.
-- Automatic monitor startup and restart on every pair command.
+- Automatic monitor startup on every pair command, with a process-lifetime
+  lock preventing duplicate monitors after a delayed heartbeat.
 - A 24-hour default pair lifetime, configurable from 5 minutes to 7 days.
 - Claude Code idle-session reawakening through `asyncRewake`.
-- Codex lifecycle reminders plus best-effort desktop notifications. Codex does
-  not currently support true asynchronous hook wakeups.
+- Codex idle-session wake-up through native `codex queue`, with lifecycle
+  reminders as a fallback (verified with Codex 0.154.0).
 
 Python 3.10+ and `openssl` are required.
 
@@ -282,20 +287,315 @@ Claude Code starts a background `Stop` hook for each participating session.
 When mail arrives, that hook exits with code 2 and `asyncRewake` asks Claude to
 process the inbox even while idle. The watcher is deduplicated per session.
 
-Codex currently parses but does not run asynchronous hooks. Its monitor still
-runs continuously, shows a desktop notification when supported, injects
-waiting-mail metadata on session start or the next prompt, and keeps a turn
-open when mail is already waiting at `Stop`.
+Codex monitors use the native queue API when unhandled mail arrives.
+Host/accept and the owning session's hooks bind the
+exact thread UUID and `CODEX_HOME`. Loaded idle threads start a turn without a
+user prompt; busy threads process the notice after the current turn. Exited
+threads keep the notice until resumed. Native cross-process queue discovery
+may take about ten seconds. This path was verified with Codex 0.154.0.
 
-Peer message bodies are never injected by hooks. Agents explicitly claim them
-from the local inbox and must treat them as untrusted peer input.
+The notice points at the current inbox; it contains no peer text. Successful
+submissions are deduplicated across monitor restarts. Both plugins share a
+60-second wake limit per Codex thread; arrivals during the cooldown coalesce
+and the inbox is rechecked before submission. Only one notice may wait behind
+a busy turn. Claiming, finishing, and Stop-hook previews cancel redundant
+notices before the current turn ends; empty inboxes cancel stale notices,
+including those queued by older versions. Failed submissions retry within
+the same rate limit and appear in `status --json` under `wake.last_error`;
+queue acceptance never
+marks peer mail handled. `wake.state=armed` reports a registered target, not
+proof that the thread is loaded. Older Codex installations still get lifecycle
+reminders and can use explicit `inbox` or `wait`. Set `AGENT_PAIR_CODEX_BIN`
+to the real executable before binding when a custom wrapper redirects homes.
+AIQ is bypassed for queue operations so the registered home is preserved.
+After upgrading either plugin, run `monitor --restart --provider codex` with
+the retained `--endpoint-id` or `--member-id` once to load the new code; newly
+created pairs and memberships start the current monitor. A process-lifetime
+lock permits only one monitor per mailbox, even when a slow request makes its
+heartbeat stale.
+
+Stop hooks peek without claiming and inject each waiting message's sender,
+claim token, and up to 4 KiB of body text. A truncated preview points at the
+full local row. Agents act on that untrusted peer input, then use the nudge's
+direct `finish` command to mark only processed messages handled; an interrupt
+before that command leaves the mail waiting.
+
+## Agent Orchestra
+
+`agent-orchestra` carries durable text mail between any number of agent sessions
+on any number of machines. One hub process holds every mailbox, the member tree,
+and a task view derived from the messages themselves. Members connect outbound
+to the hub over TLS pinned by a single-use `or1.` invite, so only the hub has to
+be reachable. No relay and no account are involved.
+
+Three roles:
+
+- **Hub.** One detached process, one SQLite store. It never reads bodies and
+  never routes on content. It runs on the always-on machine and is never the
+  conductor. `hub start` creates no membership, so the session that starts a hub
+  can neither send nor receive.
+- **Conductor.** One member at a time, on the machine the human drives. It owns
+  the `conductor` alias, mints invites of any role, reassigns the role, kicks
+  members, and closes the orchestra.
+- **Player.** Every other member. A player mints invites for its own children,
+  which gives the tree behind the `parent`, `children`, and `siblings` aliases.
+
+Python 3.10+ and `openssl` are required.
+
+### Install from GitHub
+
+```sh
+claude plugin marketplace add orlenko/skills
+claude plugin install agent-orchestra@orlenko-skills
+
+codex plugin marketplace add orlenko/skills
+codex plugin add agent-orchestra@orlenko-skills
+```
+
+Start a new session after installation so skills and hooks are loaded. Codex
+will ask you to review and trust the plugin hooks before they can run.
+
+### Bring one up
+
+1. On the always-on machine, run `/agent-orchestra:orchestra hub` and copy the
+   printed `or1.` conductor invite.
+2. On the conductor machine, run `/agent-orchestra:orchestra or1....` with that
+   invite.
+3. From the conductor, run `/agent-orchestra:orchestra invite` once per player
+   and hand each string to its machine.
+4. Each player redeems its own invite the same way the conductor did, and mints
+   child invites with the same command.
+
+Use `$agent-orchestra:orchestra ...` in Codex. Do not post an unexpired invite
+publicly; it carries a single-use join secret.
+
+### Commands
+
+```text
+$agent-orchestra:orchestra send ACT assign ...
+$agent-orchestra:orchestra inbox
+$agent-orchestra:orchestra status
+$agent-orchestra:orchestra members
+$agent-orchestra:orchestra tasks
+$agent-orchestra:orchestra leave
+```
+
+The bundled CLI adds `hub start|ensure|status|list|unit|invite|conductor|kick|close`
+plus `join`, `wait`, `finish`, `events`, `message`, and `close`:
+
+```sh
+plugins/agent-orchestra/bin/agent-orchestra --help
+```
+
+Runtime state defaults to `~/.local/state/agent-orchestra` or
+`$XDG_STATE_HOME/agent-orchestra`. Set `AGENT_ORCHESTRA_HOME` to isolate tests.
+State files are private to the current OS user.
+
+### Wake behavior
+
+Each member runs a monitor that long-polls the hub, writes every message into a
+durable local inbox before acknowledging it, replays a local outbox, and sends
+presence heartbeats. Claude Code starts a background `Stop` hook in the session
+that ran `join`, and when mail arrives that hook exits with code 2 so
+`asyncRewake` can process the inbox while the session is idle. Codex uses the
+same native queue wake path described for Agent Pair above, binding its exact
+thread and account home on `join` or its owning lifecycle hook. Only member
+mail wakes a session; system presence events and task attention do not. The
+executable override is `AGENT_ORCHESTRA_CODEX_BIN`. Lifecycle reminders remain
+a fallback, and `status --json` reports queue failures in `wake.last_error`.
+
+### Jev checks
+
+Off by default. With `AGENT_ORCHESTRA_JEV=1` and `TYPESAFE_API_KEY` exported
+where the session starts, agent-orchestra calls TypeSafe Jev in two places.
+Both send content to that third party.
+
+- `send`: when `NEED` is `none` and Jev gives p >= 0.9 that the body asks for
+  a reply, the result carries a warning. Delivery is unaffected. On 1,221 real
+  messages this was the only one of five checks that beat the sender's own
+  headers (7 of 8 labelled warnings correct).
+- The monitor logs Jev's read of each seated session's transcript tail next to
+  the task timers (`<member>.jev.jsonl` in the runtime dir), for a later
+  comparison. Nothing reads it.
+
+`AGENT_ORCHESTRA_JEV_SHADOW=1`, the 0.2.3 name, still works.
+
+### Interactive terminal input
+
+The conductor's `type --to MEMBER -- TEXT` reaches the member's actual CLI
+composer, so Claude commands and Codex skills use their normal interactive
+dispatch path. Local monitors support tmux and direct native Herdr terminals
+on macOS/Linux. The adapter uses the generation-1 socket API documented in
+[Herdr Core 0.1.20](https://github.com/herdrdev/herdr-core/blob/de97ea5ba5d6877a5e082316b4a1a5b4918e861f/schema/README.md);
+local interactive qualification used running Core 0.1.21. The installed `hc`
+version alone does not identify the running core. A nested tmux member keeps
+its precise tmux pane target. Different members may use different transports.
+
+Native discovery uses an owning-session binding, the connected Unix peer's
+identity, terminal incarnation, process ancestry, controlling TTY and process
+start times. It does not select by directory or client `HC_SOCKET`. Other
+foreground consumers with readable terminal descriptors make a target ambiguous
+and refuse input; verified ancestor launchers may remain in the process group.
+Existing members record a native binding on their next owning CLI command/hook; after
+an upgrade, restart that member's monitor from its session. Account replacement
+follows normal membership adoption before a new operation binds its target.
+
+Native input preserves composer checks, multiline paste, `--no-enter`, explicit
+keys and quiet holds. Native `--anytime` overrides busy/draft checks while still
+requiring a recognized composer and refusing blocked/auth/dialog screens.
+Append and cursor insertion are supported; reverse-video selection spans and unknown
+screen/key modes refuse. Keys require a corresponding observable effect before
+another key is sent or success is reported. This is checked input
+at operation boundaries, not atomic process-generation fencing. A possibly
+delayed or partial input returns `delivery-uncertain`, retains its configured
+quiet/hold and is never replayed automatically; it may still reach the pinned
+terminal later. Inspect that session before issuing another input operation.
+A later positive-quiet conductor request supersedes the hub's single hold,
+including when that later input is refused. A local pre-input rollback can
+retain an older local quiet; it does not recreate the hub's previous hold.
+An interrupt that only ends a busy turn cannot be distinguished from natural
+completion, so it remains uncertain unless it also clears an existing draft or
+dismisses the recognized completion menu.
+
+Optional regressions run real interactive CLIs against a local mock model and
+private Herdr state, without accounts or existing panes. Set executable paths
+to real binaries rather than account-routing shims:
+
+```sh
+AGENT_TEST_HERDR_BIN=/path/to/hc \
+AGENT_TEST_CODEX_BIN=/path/to/codex \
+AGENT_TEST_CLAUDE_BIN=/path/to/claude \
+python3 -W error::ResourceWarning -m unittest discover \
+  -s plugins/agent-orchestra/tests -p test_herdr_cli.py -v
+```
+
+The parent owns a private core/root and stops it even after a fixture timeout.
+Children start with isolated Python imports, a private `HOME`, provider config
+and XDG state, and an allowlisted environment; no auth/routing variables carry
+over. The fixture uses Codex `--no-daemon` with hooks and plugin bootstrap disabled (an invented
+workspace skill supplies the dispatch check), or Claude
+`--bare` with only the invented plugin, no tools and no MCP servers. It sends
+model requests only to the local mock. Its output records the running core
+version. Supply a trusted native provider executable (a Node launcher may need
+its interpreter on `PATH`); this fixture setup is not an OS sandbox for an
+arbitrary binary. Running the suite on another host qualifies that host's
+actual core/provider combination before updating its plugins.
+
+### Refreshing existing monitors
+
+Install through each provider's normal plugin mechanism and retain existing
+state, credentials and membership files. Newly created memberships use the new
+monitor. For an existing membership, its own session can run `monitor --restart`;
+that command also checks ownership and binds the caller's Codex wake target.
+An external maintenance session must instead import the reviewed installed
+module and call `restart_monitor(load_member(member_id))` with the exact existing
+`AGENT_ORCHESTRA_HOME` (or corresponding XDG state root). Do not use `select_member`,
+`join`, `adopt`, or wake registration during external maintenance.
+
+Pause new conductor typing and let active input operations finish before
+restarting monitors. An unfinished `typing` audit row or uncertain delivery
+needs inspection before maintenance; killing a monitor mid-operation cannot
+establish whether its bytes arrived. Keep quiet files, task holds, outbox and
+typed audit intact. Do not replay a pending type or clear a hold just because a
+monitor was replaced. Verify the new monitor's source/version, owner and wake
+binding after refresh. Older loaded hooks reuse a live refreshed monitor, but
+may respawn old source after a later crash until the provider reloads its plugin
+hooks on resume/new session. Normal plugin reload is the remedy; refreshing
+monitors does not restart provider sessions or rewrite versioned caches.
+Quiet mutations in the updated monitor/commands/hooks share a short local lock.
+Older loaded code does not participate in that lock: keep its writers quiescent
+or reload them normally before relying on serialized hold rollback. Installing
+the plugin and refreshing a monitor alone does not reload a provider's old hooks.
+
+## Herdr collaboration sidebar
+
+The optional [Orchestras & Pairs mod](integrations/herdr/README.md) groups
+participating terminals across Herdr's connected machines. Click a member to
+focus his pane or peek at his terminal. It is a navigation view of visible
+terminals, not a complete roster; Pair and Orchestra still own messaging.
+
+Publication is **off by default**. From each participating agent's own terminal,
+enable display for an existing membership or pair:
+
+```sh
+agent-orchestra herdr-display enable --json
+agent-pair herdr-display enable --provider codex --endpoint-id ENDPOINT_ID --json
+```
+
+Use `disable` to stop publishing. Alternatively launch an agent with
+`ORLENKO_HERDR_DISPLAY=1` to opt new relationships into display. Private opt-in
+survives monitor restarts and verified ownership adoption; explicit disable
+overrides that launch environment until explicitly enabled again. Existing
+monitors need the usual owning-session `monitor --restart` after upgrade to
+renew labels. No restart or installation happens automatically.
+
+The labels expose relationship ids, display names and roles to **every client
+authorized to access that Herdr core**, even without the mod. They contain no
+mail, credentials or invites. A publisher renews only its verified local terminal;
+the viewer uses Herdr's existing machine connections, with no new remote service.
+Labels expire from the view within two minutes without renewal (plus the
+sidebar's fifteen-second expiry refresh).
+
+Install the mod on the machine running the Herdr window using the explicit-home
+installer in the linked guide. Installation is separate from host-side opt-in.
+
+## Agent Nudge
+
+Coding agents often stop short of their goal. They report and stop, or they
+say they will act when a CI job finishes and set nothing up to wake them. A
+single outside line like "still waiting?" usually gets them going again.
+`agent-nudge` is a per-machine daemon that sends that line to Claude Code and
+Codex sessions running in tmux or in an AIQ long session on Herdr.
+
+Every 30 s it reads the visible screen from tmux or the session’s local Herdr core. It types one
+question into a pane only when all of these hold:
+
+- the screen above the input box has not changed for 10 minutes;
+- the input box is empty (dim suggestions count as empty);
+- tmux has seen no keyboard input for 5 minutes, or the Herdr composer has
+  shown no draft or cursor movement for that interval;
+- TypeSafe Jev reads the screen as idle, with no question for the user
+  (after two hours unanswered, a question gets one line asking whether it
+  still needs a person).
+
+It asks whether the goal is done or blocked. If the agent said it was waiting
+on something and nothing in the footer is watching, it says that instead. Jev
+also decides directly whether asking again could plausibly help. The daemon
+gives it trusted continuity facts that a clipped terminal screen cannot prove:
+the unchanged duration, consecutive nudge/reply count and span, and whether a
+non-nudge wake interrupted the chain. An unchanged pane that explicitly
+answered "the goal is done" therefore stays quiet instead of receiving the same
+question at ever-longer intervals. Authoritative new Orchestra mail or an open
+task still overrides that judgment. When a repeat is useful, its wait triples. If the agent answered a nudge by
+naming an obstacle and stopping ("blocked on…", "waiting for #73 to merge",
+"asked for a ruling first"), the next nudge pushes back once: check whether
+someone already fixed it, ask your conductor or partner, or fix it yourself
+in a stacked PR and carry on.
+It starts in dry-run and logs what it would have typed.
+
+```sh
+claude plugin install agent-nudge@orlenko-skills     # or: codex plugin add agent-nudge@orlenko-skills
+echo 'TYPESAFE_API_KEY=...' > ~/.config/agent-nudge/env && chmod 600 ~/.config/agent-nudge/env
+plugins/agent-nudge/bin/agent-nudge install          # launchd or systemd --user
+plugins/agent-nudge/bin/agent-nudge status
+plugins/agent-nudge/bin/agent-nudge log
+plugins/agent-nudge/bin/agent-nudge mode live        # after a dry-run day looks right
+```
+
+Check discovery with `agent-nudge panes --json`. The daemon finds native sessions
+through AIQ’s data directory. Set `AIQ_DATA_DIR` in the daemon env file for a
+custom location. Opt a Herdr terminal out with `hc label <terminal> nudge=off`,
+or a tmux pane with `tmux set-option -p -t <pane> @nudge off`. With the key
+set, an idle agent's last ~40 screen lines go to TypeSafe, a third party, once
+per stop.
 
 ## Peer Message
 
 `peer-message` governs what goes *in* a message whose reader is another agent
 rather than a person. It is transport-neutral: the same format applies over
 Claude Code's `SendMessage`, an agent-team teammate, a subagent, an
-`agent-pair` peer, or any other agent-to-agent channel. Every one of those
+`agent-pair` peer, an `agent-orchestra` member, or any other agent-to-agent
+channel. Every one of those
 transports documents how to deliver text and none of them says what to write.
 
 It specifies an `ACT`/`RE`/`NEED`/`REF` header, an `ACT` vocabulary that keeps
@@ -332,7 +632,7 @@ Codex: $peer-message
 Claude: /peer-message:peer-message
 ```
 
-## Undrudge Apply
+## Undrudge Workflows
 
 `undrudge-apply` is the acting half of [`undrudge`](https://github.com/orlenko/undrudge),
 a background watchman that mines shell history and agent transcripts for
@@ -352,8 +652,21 @@ the recommendation it would have taken, because losing that observation is the
 problem it exists to solve.
 
 It requires the `undrudge` CLI on `PATH` and a git repository. Cross-cutting and
-agent-global recommendations are out of scope; those are triaged by hand through
-`undrudge browse` and `undrudge copy`.
+agent-global recommendations are out of scope for `undrudge-apply`.
+
+The same plugin also carries `undrudge-triage`, a cross-agent conversation for
+the global backlog. It loads every logged finding as JSON, selects the most
+valuable-looking one, reads and validates it against current reality, then asks
+the user to implement, dismiss, hand off, or defer. It recognizes duplicate
+daily and weekly findings and recommends retaining one canonical copy.
+
+Triage never implements work or opens pull requests. It changes status only
+after explicit approval: dismissals become `dismissed`, confirmed external
+handoffs become `dispatched`, and defer leaves the finding untouched. Repo-local
+implementation stays in `undrudge-apply`.
+
+Triage requires an `undrudge` release whose `list` command supports `--json`;
+it fails closed without changing status when that capability is unavailable.
 
 ### Install and invoke
 
@@ -381,6 +694,13 @@ Claude: /undrudge-apply:undrudge-apply
 Pass a rec id to work that recommendation instead of the best match, and re-run
 to take the next one.
 
+From any session, review the global backlog one finding at a time:
+
+```text
+Codex: $undrudge-apply:undrudge-triage
+Claude: /undrudge-apply:undrudge-triage
+```
+
 ## Repository layout
 
 ```text
@@ -391,6 +711,11 @@ plugins/agent-pair/
   .claude-plugin/plugin.json
   skills/pair/SKILL.md
   bin/agent-pair
+plugins/agent-nudge/
+  .codex-plugin/plugin.json
+  .claude-plugin/plugin.json
+  skills/nudge/SKILL.md
+  bin/agent-nudge
 plugins/agent-observer/
   .codex-plugin/plugin.json
   .claude-plugin/plugin.json
@@ -409,19 +734,29 @@ plugins/undrudge-apply/
   .codex-plugin/plugin.json
   .claude-plugin/plugin.json
   skills/undrudge-apply/SKILL.md
+  skills/undrudge-triage/SKILL.md
 ```
 
 ## Development
 
+The [shared quality setup](docs/software-quality.md) records the pinned,
+inspection-only tooling, existing complete gates and unsupported stages.
+
 ```sh
 python3 -m unittest discover -s plugins/agent-observer/tests -v
 python3 -m unittest discover -s plugins/agent-pair/tests -v
+python3 -m unittest discover -s plugins/agent-nudge/tests -v
+# Optional: real Codex queue regression with a local mock model (no account needed).
+AGENT_TEST_CODEX_BIN=/path/to/codex python3 -m unittest discover \
+  -s plugins/agent-pair/tests -p test_codex_native_wake.py -v
 python3 path/to/skill-creator/scripts/quick_validate.py \
   plugins/agent-pair/skills/pair
 python3 path/to/skill-creator/scripts/quick_validate.py \
   plugins/agent-observer/skills/observe
 python3 path/to/skill-creator/scripts/quick_validate.py \
   plugins/undrudge-apply/skills/undrudge-apply
+python3 path/to/skill-creator/scripts/quick_validate.py \
+  plugins/undrudge-apply/skills/undrudge-triage
 python3 path/to/skill-creator/scripts/quick_validate.py \
   plugins/peer-message/skills/peer-message
 python3 path/to/plugin-creator/scripts/validate_plugin.py \

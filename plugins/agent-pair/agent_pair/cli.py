@@ -8,11 +8,12 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
-from . import __version__
+from . import __version__, codex_wake
 from .client import (
     DEFAULT_TTL_SECONDS,
     accept_pair,
     close_pair,
+    configure_herdr_display,
     create_pair,
     finish_messages,
     hook_context,
@@ -22,6 +23,7 @@ from .client import (
     local_messages,
     monitor_loop,
     pair_status,
+    restart_monitor,
     select_endpoint_by_id,
     send_message,
     start_monitor,
@@ -88,8 +90,13 @@ def build_parser() -> argparse.ArgumentParser:
     close = commands.add_parser("close", help="Close the pair for both peers")
     _common(close)
 
+    display = commands.add_parser("herdr-display", help="Enable or disable this endpoint's Herdr labels")
+    _common(display)
+    display.add_argument("action", choices=("enable", "disable"))
+
     monitor = commands.add_parser("monitor", help="Ensure the inbox monitor is running")
     _common(monitor)
+    monitor.add_argument("--restart", action="store_true", help="Reload the monitor after an upgrade")
 
     internal_serve = commands.add_parser("serve", help=argparse.SUPPRESS)
     internal_serve.add_argument("--pair-id", required=True)
@@ -158,16 +165,24 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if args.command.startswith("hook-"):
         payload = hook_input()
-        if args.command == "hook-context":
-            result = hook_context(args.provider, payload)
-            if result:
+        try:
+            if args.command == "hook-context":
+                result = hook_context(args.provider, payload)
+                if result:
+                    print(json.dumps(result, separators=(",", ":")))
+                return 0
+            if args.command == "hook-stop":
+                result = hook_stop(args.provider, payload)
                 print(json.dumps(result, separators=(",", ":")))
+                return 0
+            return hook_wait(args.provider, payload)
+        except Exception:  # noqa: BLE001 - a hook never fails the turn it runs in
+            # Every hook is best-effort. A traceback here reaches the user as a
+            # hook error on every turn of every session, which is worse than
+            # the mail this one could not surface.
+            if args.command == "hook-stop":
+                print("{}")
             return 0
-        if args.command == "hook-stop":
-            result = hook_stop(args.provider, payload)
-            print(json.dumps(result, separators=(",", ":")))
-            return 0
-        return hook_wait(args.provider, payload)
 
     if args.command == "host":
         result = create_pair(
@@ -204,7 +219,13 @@ def run(args: argparse.Namespace) -> int:
         _print(result, args.as_json)
         return 0
 
+    if args.command == "herdr-display" and not args.endpoint_id:
+        raise AgentPairError("herdr-display requires an explicit --endpoint-id")
     endpoint = _endpoint(args)
+    if args.command == "herdr-display":
+        result = configure_herdr_display(endpoint, enabled=args.action == "enable")
+        _print(result, args.as_json)
+        return 0 if result["ok"] else 1
     if args.command == "send":
         text = sys.stdin.read() if args.stdin else " ".join(args.text)
         result = send_message(endpoint, text)
@@ -229,7 +250,9 @@ def run(args: argparse.Namespace) -> int:
         _print(close_pair(endpoint), args.as_json)
         return 0
     if args.command == "monitor":
-        _print({"monitor_pid": start_monitor(endpoint)}, args.as_json)
+        if args.provider == "codex" and args.restart:
+            codex_wake.register(str(endpoint["endpoint_id"]), prefix="AGENT_PAIR")
+        _print({"monitor_pid": (restart_monitor if args.restart else start_monitor)(endpoint)}, args.as_json)
         return 0
     raise AgentPairError(f"Unsupported command: {args.command}")
 

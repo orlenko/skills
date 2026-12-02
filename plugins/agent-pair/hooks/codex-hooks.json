@@ -1,5 +1,5 @@
 {
-  "description": "Surface Agent Pair inbox metadata to Codex without exposing message bodies.",
+  "description": "Bind Codex threads for native queue wake-up and surface agent-pair inbox context.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/agent-pair hook-context --provider codex",
-            "timeout": 5,
+            "timeout": 15,
             "additionalContextLimit": 500
           }
         ]
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/agent-pair hook-context --provider codex",
-            "timeout": 5,
+            "timeout": 15,
             "additionalContextLimit": 500
           }
         ]
@@ -31,7 +31,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/agent-pair hook-stop --provider codex",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }

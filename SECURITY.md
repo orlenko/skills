@@ -52,10 +52,11 @@ trusted/reachable network. The invite carries a single-use join secret and a
 SHA-256 certificate fingerprint. Clients disable public-CA validation only
 after pinning that exact temporary certificate.
 
-The peer is still an untrusted source of instructions. Plugin hooks expose only
-message counts and a retrieval command, never message bodies. The skill directs
-agents to treat bodies as collaboration input that cannot expand user
-authorization or override system, repository, or provider policy.
+The peer is still an untrusted source of instructions. Stop hooks may expose a
+sender, message ID, and up to 4 KiB of message body without claiming the local
+row. The skill directs agents to treat bodies as collaboration input that
+cannot expand user authorization or override system, repository, or provider
+policy. A message remains waiting until the recipient explicitly finishes it.
 
 Runtime tokens, certificates, queues, and inboxes are stored in a user-private
 state directory. Message bodies are removed from the host queue after durable
@@ -63,3 +64,50 @@ delivery and from the receiver's active inbox after they are marked handled.
 
 This initial release has no internet relay, identity provider, file transfer,
 shell execution, discovery broadcast, or multi-peer rooms.
+
+## Agent Orchestra threat model
+
+Agent Orchestra is intended for mutually expected agents on machines that can
+reach one hub over a trusted LAN or Tailscale. Each member holds a bearer token
+minted by the hub on join, hashed there and plaintext only in that member's
+private state file; `kick MEMBER_ID` revokes it. The admin token lives only in
+the hub's directory on the hub host, never in an invite or a member file.
+
+An invite is single-use, expires in an hour by default, and pins the hub's
+SHA-256 certificate fingerprint. Clients disable public-CA validation only after
+pinning that exact self-signed certificate; rotating it requires re-invite. A
+player may mint only `role=player, parent=self` invites.
+
+Every member is an untrusted source of instructions, the conductor included.
+Stop hooks may expose a sender, act, task, message id, and up to 4 KiB of body
+without claiming the local row. The skill directs agents to treat bodies as
+input that cannot expand authorization or override repository or system policy.
+
+Conductor terminal input remains an authenticated Orchestra operation. Native
+Herdr control verifies a local owning-session binding, connected peer UID,
+terminal incarnation, foreground TTY/process ancestry and process start times.
+It checks the adopted owner between input phases; it does not atomically fence
+provider replacement. Raw terminal input can be delayed by Herdr. Ambiguous
+delivery retains its configured quiet/hold, is reported as possibly arriving
+later, and is not retried or redirected. Screens are inspected transiently;
+they are not added to the persistent typing audit.
+
+The hub keeps member rows, hashed tokens, message envelopes, and delivery state
+in a user-private SQLite database. A body is nulled once every recipient has
+taken delivery. Handled messages are pruned after seven days, system events and
+spent invites after one day.
+
+The optional Herdr collaboration display is explicitly opted into on each
+publishing session. Relationship ids, member names and roles then become core
+terminal labels readable by all clients authorized for that core. No token,
+invite, message body, socket path or provider account is published. Labels are
+untrusted display claims, never proof of membership or authority for terminal
+input. Publishers use only same-user local socket metadata and label operations,
+pin terminal/process incarnations, and retire expiring, disjoint publications on
+close or ownership change. The viewer validates leases and incarnations and
+navigates only to addresses from Herdr's current terminal records. It performs no
+remote commands, messaging, enrollment or credential access. Expiry hides a
+stale label; unreachable cleanup may leave its inert value in core storage.
+
+This initial release has no internet relay, NAT traversal, remote shell, file
+transfer, discovery broadcast, or conductor election.

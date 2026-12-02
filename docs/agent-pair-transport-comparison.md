@@ -13,12 +13,15 @@ leads with the cases the other two cannot serve.
 
 ## Claude Code cross-session messaging
 
-Shipped in Claude Code v2.1.224, on by default, macOS and Linux only. Two native
-tools — `ListAgents` to discover reachable sessions and `SendMessage` to
-deliver text to one by name. Same-machine delivery runs over a per-session Unix
-socket and never reaches Anthropic servers. Sessions register themselves in
-files on disk; each binds an inbox socket, exported to hooks as
-`CLAUDE_CODE_MESSAGING_SOCKET` and shown in `/status` as `Peer address`.
+Shipped in Claude Code v2.1.224 and on by default. Two native tools:
+`ListAgents` to discover reachable sessions and `SendMessage` to deliver text to
+one by name. Same-machine delivery runs over a per-session socket and never
+reaches Anthropic servers. The socket is exported to hooks as
+`CLAUDE_CODE_MESSAGING_SOCKET` and shown in `/status` as `Peer address`. The
+facts below come from the
+[cross-session messaging docs](https://code.claude.com/docs/en/cross-session-messaging)
+as of 2026-12-02; the first version of this note, from August, overstated
+several limits that have since been lifted.
 
 This is the direct overlap, and it takes the most common `agent-pair` case
 outright: two Claude Code sessions on one machine now message each other with no
@@ -26,32 +29,33 @@ plugin, no invite, and no monitor process.
 
 What it does not cover:
 
-- **Claude only.** It cannot reach a Codex session, and nothing about it
-  suggests it ever will.
-- **Reply-only across machines.** A session on another machine is reachable only
-  through Remote Control, only as a reply to a message that arrived from it, and
-  the message travels through Anthropic servers.
-- **No durable mailbox.** A session appears only while it is running and bound
-  to its socket. Held messages cap at 100, accepted-but-unread messages cap at
-  50 per session, and an unanswered approval dialog drops the message after
-  `dialogExpiry`, five minutes by default. A message for a peer that is not up
-  has nowhere to land.
-- **No work-item lifecycle.** Plain text, fire and forget. No queued, delivered,
-  or handled state, and no claim-and-finish inbox.
-- **Filesystem-scoped discovery.** Peers find each other by reading shared
-  files, so a session inside a container and a session on the host cannot reach
-  each other. Two sessions inside the same container can.
-- **Off in some configurations.** Not on native Windows, not on Bedrock,
-  Claude Platform on AWS, Google Cloud's Agent Platform, or Microsoft Foundry,
-  and it stays off when `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
-  `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, or `DISABLE_GROWTHBOOK` disables the
-  feature-flag evaluation it depends on.
+- **Claude only.** It reaches Claude Code sessions. Its docs say nothing about
+  Codex or any other provider.
+- **Other machines only through Remote Control.** Since v2.1.225 `ListAgents`
+  also lists your Remote Control sessions on other machines and your cloud
+  sessions, and a session can start a conversation with one. That needs the
+  sending session connected to Remote Control under a claude.ai sign-in; it is
+  unavailable with an API key and on Bedrock, Claude Platform on AWS, Google
+  Cloud's Agent Platform, and Microsoft Foundry. Those messages travel through
+  Anthropic servers.
+- **No mailbox for a closed session.** A session is reachable only while it is
+  running and bound to its socket. A message for a peer that is not up has
+  nowhere to land; a Remote Control peer that dropped its connection shows
+  `offline` and receives the message only after it reconnects. Held messages
+  cap at 100, with the oldest dropped first, and a session queues at most 50
+  accepted messages for Claude to read.
+- **Delivery states, but no work lifecycle.** Each arriving message ends as
+  Delivered, Held, or Refused, and a send reports `Not sent` or
+  `Not delivered`. There is no claim-and-finish inbox and no handled state
+  that says the peer acted on the message.
+- **No container boundary.** A session inside a container and a session on the
+  host cannot reach each other, and neither can WSL 2 and native Windows on one
+  computer. Two sessions inside the same container can.
 
-Its inbound controls (`crossSessionInbound` set to `accept`, `hold`, or
-`refuse`, with an approval dialog on hold) and its framing of a peer message as
-something that cannot approve a permission prompt or change configuration match
-the stance `agent-pair` already took. That is corroboration, not a reason to
-change course.
+Its inbound control, `crossSessionInbound` set to `accept`, `hold`, or
+`refuse`, and its rule that a message from another session never counts as the
+user's consent match the stance `agent-pair` already took. That is
+corroboration, not a reason to change course.
 
 Agent teams are a separate, still-experimental feature behind
 `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`: a lead session spawns teammates that
@@ -100,6 +104,19 @@ Reach for `agent-pair` when at least one of these holds:
    fire-and-forget text.
 
 Two Claude Code sessions on one machine are no longer on that list.
+
+## Agent Orchestra
+
+[`agent-orchestra`](../plugins/agent-orchestra), added in this repository after
+this note was first written, covers all four of those cases for any number of
+sessions. Members connect outbound to one hub on an always-on machine, so only
+the hub needs a reachable address, and the hub derives a task view from
+`assign` and `STATE` headers. Its message header extends the `peer-message`
+format with `TO`, `TASK`, and `STATE` keys and the `assign`, `status`, and
+`type` acts.
+
+That leaves `agent-pair` for exactly two sessions that should not depend on a
+hub process: either side hosts, and nothing else has to be running.
 
 ## Open questions
 

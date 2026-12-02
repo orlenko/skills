@@ -1,6 +1,6 @@
 {
   "name": "agent-pair",
-  "version": "0.4.0",
+  "version": "0.5.0+codex.20261202235323",
   "description": "Durable cross-provider messaging between two agent sessions, across machines and containers.",
   "author": {
     "name": "Vlad Orlenko",
@@ -9,15 +9,24 @@
   "homepage": "https://github.com/orlenko/skills/tree/main/plugins/agent-pair",
   "repository": "https://github.com/orlenko/skills",
   "license": "MIT",
-  "keywords": ["agents", "collaboration", "pairing", "codex", "claude"],
+  "keywords": [
+    "agents",
+    "collaboration",
+    "pairing",
+    "codex",
+    "claude"
+  ],
   "skills": "./skills/",
+  "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "Agent Pair",
     "shortDescription": "Pair a Codex session with a Claude session.",
     "longDescription": "A direct TLS-pinned mailbox for two coding agents that survives a peer restart and crosses machine and container boundaries, with durable delivery states, a claim-and-finish inbox, and monitoring. For two Claude Code sessions on one machine, Claude Code's own cross-session messaging is the lighter path.",
     "developerName": "Vlad Orlenko",
     "category": "Productivity",
-    "capabilities": ["Interactive"],
+    "capabilities": [
+      "Interactive"
+    ],
     "websiteURL": "https://github.com/orlenko/skills",
     "defaultPrompt": [
       "Pair this agent with a peer.",
