@@ -75,9 +75,12 @@ member's files. The seat's `owner_pid` is the agent process in the pane.
 
 ## Commands
 
-- `status [--json]`: mode, whether the daemon runs, whether the judge is on,
-  and the last 24 hours. `resumed_work_after_nudge` counts nudges followed by
-  at least two minutes of work.
+- `status [--json]`: mode, daemon and judge state, and the last 24 hours.
+  For recorded outcomes, the two screen-change counts group the elapsed time
+  from the nudge to the last observed screen-body change, below or at least
+  120 seconds. A quick fix can fall in the shorter group and redraws can fall
+  in the longer one. JSON retains the older aliases `replied_only` (shorter)
+  and `resumed_work_after_nudge` (longer).
 - `panes [--json]`: the agent panes it sees and what each screen shows.
 - `log [-n 30] [--hours 24] [--json]`: recent decisions.
 - `mode [dry-run|live]`: show or set the mode. It starts as `dry-run`, which
