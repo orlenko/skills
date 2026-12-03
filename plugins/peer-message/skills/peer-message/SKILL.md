@@ -85,8 +85,9 @@ Compose the text as above, then hand it to whichever transport is in use.
   parameter, so no shell quoting applies. Reply to an inbound message at the
   reply address it carries.
 - An `agent-pair` peer: pipe the composed text through
-  `agent-pair send --stdin`, using a quoted heredoc (`<<'EOF'`) so newlines
-  survive and the shell leaves backticks and `$` in the body alone.
+  `agent-pair send --stdin` with the `--provider` and `--endpoint-id` flags the
+  `pair` skill names, using a quoted heredoc (`<<'EOF'`) so newlines survive and
+  the shell leaves backticks and `$` in the body alone.
 - An `agent-orchestra` member: the `orchestra` skill's header extends this one
   with `TO`, `TASK`, and `STATE` keys and the `assign`, `status`, and `type`
   acts, and `send` refuses any key it does not know. Follow that skill's header

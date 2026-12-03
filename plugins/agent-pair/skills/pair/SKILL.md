@@ -37,7 +37,7 @@ only through Remote Control under a claude.ai sign-in; when any of those
 matters, come back here.
 
 For more than two sessions, or work that needs assigned and tracked tasks, use
-the `agent-orchestra` skill instead: it carries the same durable mail through a
+Agent Orchestra's `orchestra` skill instead: it carries the same durable mail through a
 hub on an always-on machine. A pair needs no hub.
 
 ## Route the request
