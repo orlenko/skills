@@ -609,14 +609,8 @@ class NudgerTest(unittest.TestCase):
         self.assertIn("orchestra conductor", self.sent[0])
         self.assertIn("ACT block or ACT ask", self.sent[0])
 
-        # If the player still asks a person after being redirected, do not loop
-        # or fall through to generic/HELD nudges in the same chain.
-        self.advance(0.5)
-        rows = self.advance(130)
-        self.assertEqual(len(self.sent), 1)
-        self.assertTrue(any("already redirected to conductor" in r.get("reason", "") for r in rows))
-
         # A non-nudge wake resets the one-per-chain redirect gate.
+        self.advance(0.5)
         self.advance(5)
         self.screen = claude_screen(IDLE_BODY + "\n❯ new orchestra mail")
         self.advance(0.5)
@@ -624,19 +618,58 @@ class NudgerTest(unittest.TestCase):
         self.assertEqual(row["kind"], "player_human")
         self.assertEqual(len(self.sent), 2)
 
-    def test_non_interactive_player_with_open_task_does_not_fall_through_after_redirect(self):
+    def test_post_redirect_non_interactive_player_states_never_fall_through(self):
+        # Class test: once a non-interactive player has been redirected to its
+        # conductor in the current chain, no reply/verdict/task combination
+        # without new mail or a non-nudge wake may emit continuation or pushback.
+        cases = (
+            ("still asks human, no open task",
+             "Should I merge this?", [], {"needs_human_p": 0.9, "waiting_p": 0.1, "nudge_again_p": 0.9}),
+            ("still asks human, open started task",
+             "Should I merge this?", [("t_1", "started")], {"needs_human_p": 0.9, "waiting_p": 0.1, "nudge_again_p": 0.9}),
+            ("complied with ACT block, waiting on conductor",
+             "Sent ACT block to conductor; awaiting their decision.", [("t_1", "blocked")],
+             {"needs_human_p": 0.1, "waiting_p": 0.9, "nudge_again_p": 0.1}),
+            ("complied naming blocker phrase on open task",
+             "Blocked on authorization; asked the conductor for a ruling.", [("t_1", "blocked")],
+             {"needs_human_p": 0.1, "waiting_p": 0.8, "nudge_again_p": 0.9}),
+            ("complied with started task and plain status",
+             "Mailed conductor and stopped.", [("t_1", "started")],
+             {"needs_human_p": 0.1, "waiting_p": 0.1, "nudge_again_p": 0.9}),
+        )
+        for label, reply_text, open_tasks, post_verdict in cases:
+            with self.subTest(label=label):
+                self.tearDown()
+                self.setUp()
+                daemon.set_mode("live")
+                self.verdict.update(needs_human_p=0.9, waiting_p=0.1, nudge_again_p=0.9)
+                self.seats = {10: orchestra.Seat("mb_t", "triangle", "player", open_tasks=list(open_tasks))}
+                self.nudger.tick()
+                [first] = self.advance(11)
+                self.assertEqual(first["kind"], "player_human")
+                self.assertEqual(len(self.sent), 1)
+                self.screen = claude_screen(IDLE_BODY + f"\n❯ {self.sent[-1]}\n⏺ {reply_text}")
+                self.verdict.update(post_verdict)
+                self.advance(0.5)
+                rows = self.advance(130)
+                self.assertEqual(len(self.sent), 1)
+                self.assertTrue(any("already redirected" in r.get("reason", "") for r in rows))
+
+        # New unheard mail still wakes a redirected player.
+        self.tearDown()
+        self.setUp()
         daemon.set_mode("live")
-        self.verdict["needs_human_p"] = 0.9
-        self.seats = {10: orchestra.Seat("mb_t", "triangle", "player",
-                                         open_tasks=[("t_review", "started")])}
+        self.verdict.update(needs_human_p=0.9, waiting_p=0.1, nudge_again_p=0.9)
+        self.seats = {10: orchestra.Seat("mb_t", "triangle", "player", open_tasks=[("t_1", "blocked")])}
         self.nudger.tick()
-        [row] = self.advance(11)
-        self.assertEqual(row["kind"], "player_human")
+        self.advance(11)
         self.assertEqual(len(self.sent), 1)
         self.advance(0.5)
-        rows = self.advance(130)
-        self.assertEqual(len(self.sent), 1)
-        self.assertTrue(any("already redirected to conductor" in r.get("reason", "") for r in rows))
+        self.seats[10].unread = 1
+        self.seats[10].unread_times = [self.clock.t + 10]
+        rows = self.advance(7)
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(rows[-1]["kind"], "mail")
 
     def test_open_tasks_are_named(self):
         daemon.set_mode("live")

@@ -295,12 +295,17 @@ class Nudger:
             needed = min(needed * WATCHER_FACTOR, MAX_WAIT_SECONDS)
         if idle < needed:
             return None
+        headless_player = bool(seat and seat.role != "conductor" and not seat.interactive)
+        if headless_player and rec.get("player_human_nudged") and not mail:
+            return self._note(
+                pane, rec, at, "skip",
+                "already redirected non-interactive player to conductor; waiting for mail or wake",
+            )
         # Once per chain: the agent answered a nudge by naming an obstacle and
         # stopped. Trumpet did that with no open orchestra task, so this goes
         # before the idle-player rule.
         reply = screen.reply_to_nudge(scr.body, rec.get("last_text", "")) if rec.get("run_from_nudge") else None
         pushback = bool(reply and not rec.get("pushed_back") and screen.claims_blocker(reply))
-        headless_player = bool(seat and seat.role != "conductor" and not seat.interactive)
         if headless_player and not mail and not pushback and not seat.open_tasks and not judge.enabled():
             return self._note(pane, rec, at, "skip", f"orchestra player {seat.name} has nothing open and no new mail")
         if rec.get("last_nudge_hash") == scr.body_hash:
@@ -339,13 +344,8 @@ class Nudger:
             if verdict["needs_human_p"] >= 0.5 and not mail and not pushback:
                 if headless_player:
                     # Nobody may be watching a non-interactive player pane. Redirect
-                    # once per chain to the conductor; never fall through to generic
-                    # continuation once that redirect has already been sent.
-                    if rec.get("player_human_nudged"):
-                        return self._note(
-                            pane, rec, at, "skip",
-                            "judge says the last message asks a person; already redirected to conductor",
-                        )
+                    # once per chain to the conductor; subsequent stops in the same
+                    # chain are gated above before pushback or continuation.
                     player_human = True
                 else:
                     # A person's call holds the pane, but not forever: what reads as

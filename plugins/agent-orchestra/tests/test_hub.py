@@ -1806,7 +1806,7 @@ class MemberHealthTests(HubStoreTests):
         # Conductor turns interactive on with a multi-line note; sanitized in metadata,
         # never broadcast inside the sys event body.
         on = self.store.set_interactive(
-            conductor["row"], "player-a", True, "  Queuebert\nbacklog\twork  "
+            conductor["row"], "A", True, "  Queuebert\nbacklog\twork  "
         )
         self.assertTrue(on["interactive"])
         self.assertEqual(on["interactive_note"], "Queuebert backlog work")
@@ -1814,7 +1814,7 @@ class MemberHealthTests(HubStoreTests):
         first_at = on["interactive_at"]
 
         events = [e["text"] for e in self.store.pending(player_a["row"], 0, 20)]
-        self.assertIn(f"interactive {player_a['member_id']} player-a on", events)
+        self.assertIn(f"interactive {player_a['member_id']} A on", events)
         self.assertFalse(any("Queuebert" in e for e in events))
         self._drain(player_a)
 
@@ -1831,7 +1831,7 @@ class MemberHealthTests(HubStoreTests):
         self.assertIsNone(off["interactive_note"])
         self.assertIsNone(off["interactive_at"])
         events = [e["text"] for e in self.store.pending(player_a["row"], 0, 20)]
-        self.assertIn(f"interactive {player_a['member_id']} player-a off", events)
+        self.assertIn(f"interactive {player_a['member_id']} A off", events)
 
     def test_interactive_rechecks_live_conductor_and_clears_on_handover(self):
         conductor, player_a, player_b, _d = self._orchestra()

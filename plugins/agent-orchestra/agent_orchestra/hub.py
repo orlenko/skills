@@ -1442,11 +1442,12 @@ class HubStore:
     def _require_live_command(self, principal: dict[str, Any]) -> None:
         """Re-check authority under the store lock so a concurrent demotion or
         revocation after authenticate() cannot mutate another member."""
+        if principal.get("kind") == "admin":
+            return
         self._require_command(principal)
-        if principal.get("kind") == "member":
-            member_id = str(principal.get("id") or "")
-            if not member_id or self._conductor_id() != member_id:
-                raise APIError(403, "Only the conductor or the hub admin may do this")
+        member_id = str(principal.get("id") or "")
+        if not member_id or self._conductor_id() != member_id:
+            raise APIError(403, "Only the conductor or the hub admin may do this")
 
     # ---- background sweeps --------------------------------------------------
 
