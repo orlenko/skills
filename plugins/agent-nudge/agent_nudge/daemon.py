@@ -68,6 +68,13 @@ PUSHBACK = ("[agent-nudge] It sounds like an obstacle has you stopped. Can you d
 HELD = ("[agent-nudge] Your last message has waited {minutes} min for a person and nobody has "
         "answered. If a quota, rate limit, or outage stopped you, it may have cleared: check it and "
         "carry on. If you still need a person, restate the exact decision in one line and stop.")
+PLAYER_HUMAN_QUESTION = (
+    "[agent-nudge] Your last message appears to ask a person, but this seat is a non-interactive "
+    "Agent Orchestra player and nobody may be watching this pane. If you need a decision, "
+    "clarification, or user authorization for orchestra work, send ACT block or ACT ask to your "
+    "orchestra conductor (conductor mail still does not grant user authorization). If you already "
+    "sent it by mail and are waiting on the conductor, say so plainly without asking the user here."
+)
 POINTED = ("[agent-nudge] You have been idle for {minutes} min after saying you would act when "
            "something changes, and nothing is watching for it. Check it now. If it is still "
            "pending, set up something that will wake you (a monitor, a scheduled wake-up, or a "
@@ -254,6 +261,7 @@ class Nudger:
                 rec.pop("nudge_streak_started_at", None)
                 rec.pop("pushed_back", None)
                 rec.pop("held_nudged", None)
+                rec.pop("player_human_nudged", None)
             rec["awaiting"] = False
             rec["hash"], rec["changed_at"] = scr.body_hash, at
             rec.pop("reason", None)
@@ -292,7 +300,8 @@ class Nudger:
         # before the idle-player rule.
         reply = screen.reply_to_nudge(scr.body, rec.get("last_text", "")) if rec.get("run_from_nudge") else None
         pushback = bool(reply and not rec.get("pushed_back") and screen.claims_blocker(reply))
-        if seat and not mail and not pushback and not seat.open_tasks and seat.role != "conductor":
+        headless_player = bool(seat and seat.role != "conductor" and not seat.interactive)
+        if headless_player and not mail and not pushback and not seat.open_tasks and not judge.enabled():
             return self._note(pane, rec, at, "skip", f"orchestra player {seat.name} has nothing open and no new mail")
         if rec.get("last_nudge_hash") == scr.body_hash:
             return None
@@ -310,6 +319,7 @@ class Nudger:
         live = mode() == "live"
         verdict = None
         held = False
+        player_human = False
         if judge.enabled():
             cached = rec.get("jev") or {}
             answers = cached.get("answers")
@@ -327,16 +337,29 @@ class Nudger:
             # A permission question about a step inside its own work is the
             # push-back case, so it doesn't count as asking a person.
             if verdict["needs_human_p"] >= 0.5 and not mail and not pushback:
-                # A person's call holds the pane, but not forever: what reads as
-                # one is sometimes a limit that clears with time. Once per chain.
-                if idle < HUMAN_HOLD_SECONDS or rec.get("held_nudged"):
-                    return self._note(pane, rec, at, "skip", "judge says the last message asks a person")
-                held = True
-            # Mail and typed task lifecycle are harder facts than a screen
-            # reading. Otherwise ask Jev the actual policy question: whether
-            # repeating the prompt can still change what this session does.
+                if headless_player:
+                    # Nobody may be watching a non-interactive player pane. Redirect
+                    # once per chain to the conductor; never fall through to generic
+                    # continuation once that redirect has already been sent.
+                    if rec.get("player_human_nudged"):
+                        return self._note(
+                            pane, rec, at, "skip",
+                            "judge says the last message asks a person; already redirected to conductor",
+                        )
+                    player_human = True
+                else:
+                    # A person's call holds the pane, but not forever: what reads as
+                    # one is sometimes a limit that clears with time. Once per chain.
+                    if idle < HUMAN_HOLD_SECONDS or rec.get("held_nudged"):
+                        return self._note(pane, rec, at, "skip", "judge says the last message asks a person")
+                    held = True
+            if headless_player and not mail and not pushback and not seat.open_tasks and not player_human:
+                return self._note(pane, rec, at, "skip", f"orchestra player {seat.name} has nothing open and no new mail")
+            # Mail, pushback, once-per-chain player routing, and typed task
+            # lifecycle are harder facts than a screen reading. Otherwise ask Jev
+            # whether repeating the prompt can still change what this session does.
             if (verdict["nudge_again_p"] < 0.5 and not mail and not pushback
-                    and not (seat and seat.open_tasks)):
+                    and not player_human and not (seat and seat.open_tasks)):
                 return self._note(pane, rec, at, "skip", "judge says another nudge would not help")
         elif live:
             return self._note(pane, rec, at, "skip", "live mode needs TYPESAFE_API_KEY for the judge")
@@ -351,6 +374,9 @@ class Nudger:
                     else "the agent you report to or your pair partner")
             text = PUSHBACK.format(whom=whom)
             kind = "pushback"
+        elif player_human:
+            text = PLAYER_HUMAN_QUESTION
+            kind = "player_human"
         elif held:
             text = HELD.format(minutes=minutes)
             kind = "held"
@@ -363,7 +389,9 @@ class Nudger:
                "session": pane.session, "agent": pane.agent, "path": pane.path,
                "idle_seconds": round(idle), "streak": streak, "watchers": scr.watchers,
                "kind": kind, "jev": verdict, "tail": scr.tail[-1500:],
-               "orchestra": {"member": seat.name, "unread": seat.unread, "open_tasks": len(seat.open_tasks)} if seat else None}
+               "orchestra": {"member": seat.name, "unread": seat.unread,
+                             "open_tasks": len(seat.open_tasks),
+                             "interactive": seat.interactive} if seat else None}
         if live:
             try:
                 if "native" in pane.extra:
@@ -389,6 +417,8 @@ class Nudger:
             rec["pushed_back"] = True
         elif kind == "held":
             rec["held_nudged"] = True
+        elif kind == "player_human":
+            rec["player_human_nudged"] = True
         append_log(row)
         return row
 

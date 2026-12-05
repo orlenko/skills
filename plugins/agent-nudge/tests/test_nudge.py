@@ -239,7 +239,10 @@ class OrchestraFilesTest(unittest.TestCase):
         member = root / "members" / "mb_t"
         (member / "pending").mkdir(parents=True)
         (root / "runtime").mkdir()
-        (member / "member.json").write_text(json.dumps({"member_id": "mb_t", "name": "triangle", "role": "player", "owner_pid": 74923}))
+        (member / "member.json").write_text(json.dumps({
+            "member_id": "mb_t", "name": "triangle", "role": "player", "owner_pid": 74923,
+            "interactive": True,
+        }))
         (member / "pending" / "m_1.json").write_text(json.dumps({"received_at": 100.0}))
         (member / "pending" / "m_2.json").write_text(json.dumps({"received_at": 50.0}))
         (member / "pending" / "m_3.json").write_text(json.dumps(
@@ -257,6 +260,7 @@ class OrchestraFilesTest(unittest.TestCase):
         self.assertEqual((seat.unread, seat.oldest_unread_at, seat.open_tasks), (3, 50.0, [("t_a", "started")]))
         self.assertEqual(sorted(seat.unread_times), [50.0, 100.0])
         self.assertEqual(seat.quiet_until, 0.0)
+        self.assertTrue(seat.interactive)
         (root / "runtime" / "mb_t.quiet.json").write_text(json.dumps({"until": 12345.5}))
         self.assertEqual(orchestra.seats_by_pid()[74923].quiet_until, 12345.5)
 
@@ -572,6 +576,67 @@ class NudgerTest(unittest.TestCase):
         self.nudger.tick()
         self.advance(11)
         self.assertEqual(len(self.sent), 1)
+
+    def test_interactive_player_behaves_as_human_attended(self):
+        daemon.set_mode("live")
+        self.seats = {10: orchestra.Seat("mb_c", "cowbell", "player", interactive=True)}
+        self.nudger.tick()
+        # Nudged even without open orchestra tasks.
+        self.advance(11)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("Is your goal done", self.sent[0])
+
+    def test_interactive_player_holds_two_hours_on_human_question(self):
+        daemon.set_mode("live")
+        self.verdict["needs_human_p"] = 0.9
+        self.seats = {10: orchestra.Seat("mb_c", "cowbell", "player", interactive=True)}
+        self.nudger.tick()
+        self.advance(11)
+        self.assertEqual(self.sent, [])
+        self.advance(110)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("nobody has answered", self.sent[0])
+
+    def test_non_interactive_player_human_question_redirects_once_even_without_open_tasks(self):
+        daemon.set_mode("live")
+        self.verdict["needs_human_p"] = 0.9
+        self.verdict["nudge_again_p"] = 0.1
+        self.seats = {10: orchestra.Seat("mb_o", "oboe", "player", interactive=False)}
+        self.nudger.tick()
+        [row] = self.advance(11)
+        self.assertEqual(row["kind"], "player_human")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("orchestra conductor", self.sent[0])
+        self.assertIn("ACT block or ACT ask", self.sent[0])
+
+        # If the player still asks a person after being redirected, do not loop
+        # or fall through to generic/HELD nudges in the same chain.
+        self.advance(0.5)
+        rows = self.advance(130)
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(any("already redirected to conductor" in r.get("reason", "") for r in rows))
+
+        # A non-nudge wake resets the one-per-chain redirect gate.
+        self.advance(5)
+        self.screen = claude_screen(IDLE_BODY + "\n❯ new orchestra mail")
+        self.advance(0.5)
+        [row] = self.advance(11)
+        self.assertEqual(row["kind"], "player_human")
+        self.assertEqual(len(self.sent), 2)
+
+    def test_non_interactive_player_with_open_task_does_not_fall_through_after_redirect(self):
+        daemon.set_mode("live")
+        self.verdict["needs_human_p"] = 0.9
+        self.seats = {10: orchestra.Seat("mb_t", "triangle", "player",
+                                         open_tasks=[("t_review", "started")])}
+        self.nudger.tick()
+        [row] = self.advance(11)
+        self.assertEqual(row["kind"], "player_human")
+        self.assertEqual(len(self.sent), 1)
+        self.advance(0.5)
+        rows = self.advance(130)
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(any("already redirected to conductor" in r.get("reason", "") for r in rows))
 
     def test_open_tasks_are_named(self):
         daemon.set_mode("live")

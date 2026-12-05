@@ -72,6 +72,7 @@ HANDSHAKE_TIMEOUT_SECONDS = 10.0
 LIVENESS_PROBE_SECONDS = 1.0
 MAX_NAME_CHARACTERS = 80
 MAX_NICKS = 8
+MAX_INTERACTIVE_NOTE_CHARACTERS = 200
 
 SYSTEM_SENDER = "sys"
 
@@ -130,6 +131,9 @@ _ADDED_COLUMNS = (
     ("members", "hold_state", "TEXT"),
     ("members", "hold_message", "TEXT"),
     ("members", "nicks", "TEXT"),
+    ("members", "interactive", "INTEGER"),
+    ("members", "interactive_note", "TEXT"),
+    ("members", "interactive_at", "REAL"),
 )
 # What ends a hold early, by the member's own message on the held task.
 _HOLD_ENDS = {"started": ("started",), "done": ()}
@@ -154,6 +158,9 @@ def public_member(row: dict[str, Any]) -> dict[str, Any]:
         "hold_task": row.get("hold_task"),
         "hold_state": row.get("hold_state"),
         "nicks": member_nicks(row),
+        "interactive": bool(row.get("interactive")),
+        "interactive_note": row.get("interactive_note"),
+        "interactive_at": row.get("interactive_at"),
     }
 
 
@@ -181,6 +188,16 @@ def sanitize_name(value: Any, fallback: str = "member") -> str:
     kept = "".join(char for char in raw if char.isprintable() or char.isspace())
     collapsed = " ".join(kept.split())
     return collapsed[:MAX_NAME_CHARACTERS].strip() or fallback
+
+
+def _sanitize_note(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise APIError(400, "Note must be a string")
+    kept = "".join(char for char in value if char.isprintable() or char.isspace())
+    collapsed = " ".join(kept.split())
+    return collapsed[:MAX_INTERACTIVE_NOTE_CHARACTERS].strip() or None
 
 
 def _label(row: dict[str, Any]) -> str:
@@ -1206,8 +1223,16 @@ class HubStore:
             assert target is not None
             previous = self._conductor_id()
             if previous and previous != target["id"]:
-                self.db.execute("UPDATE members SET role='player' WHERE id=?", (previous,))
-            self.db.execute("UPDATE members SET role='conductor' WHERE id=?", (target["id"],))
+                self.db.execute(
+                    "UPDATE members SET role='player', interactive=0, interactive_note=NULL,"
+                    " interactive_at=NULL WHERE id=?",
+                    (previous,),
+                )
+            self.db.execute(
+                "UPDATE members SET role='conductor', interactive=0, interactive_note=NULL,"
+                " interactive_at=NULL WHERE id=?",
+                (target["id"],),
+            )
             self._set("conductor_id", target["id"])
             self._emit(
                 f"conductor {target['id']} {target['name']}",
@@ -1297,6 +1322,58 @@ class HubStore:
             self.changed.notify_all()
             return result
 
+    def set_interactive(
+        self, principal: dict[str, Any], member: str, interactive: Any, note: Any = None,
+    ) -> dict[str, Any]:
+        """Mark a player as temporarily human-interactive, or return it to normal
+        conductor-coordinated mode. No TTL: the conductor toggles it explicitly
+        when a person takes over or hands back the pane."""
+        with self.changed:
+            self._live(_principal_id(principal))
+            self._require_live_command(principal)
+            if not isinstance(interactive, bool):
+                raise APIError(400, "interactive must be true or false")
+            clean_note = _sanitize_note(note)
+            if not interactive:
+                clean_note = None
+            active = {row["id"]: row for row in self._members(active_only=True)}
+            member_id = self._lookup(str(member), active)
+            if member_id == self._conductor_id():
+                raise APIError(400, "The conductor is already interactive by role")
+            row = active[member_id]
+            was = bool(row.get("interactive"))
+            was_note = row.get("interactive_note")
+            was_at = row.get("interactive_at")
+            if was == interactive and was_note == clean_note:
+                return {
+                    "member_id": member_id,
+                    "name": row["name"],
+                    "interactive": was,
+                    "interactive_note": was_note,
+                    "interactive_at": was_at,
+                }
+            moment = (was_at if (was and interactive and was_at is not None) else now()) if interactive else None
+            self.db.execute(
+                "UPDATE members SET interactive=?, interactive_note=?, interactive_at=? WHERE id=?",
+                (1 if interactive else 0, clean_note, moment, member_id),
+            )
+            # Keep free-form notes out of sys events so untrusted text never
+            # reads as hub-authoritative; members read notes from roster metadata.
+            self._emit(
+                f"interactive {member_id} {row['name']} {'on' if interactive else 'off'}",
+                member_id,
+                include_subject=True,
+            )
+            self.db.commit()
+            self.changed.notify_all()
+            return {
+                "member_id": member_id,
+                "name": row["name"],
+                "interactive": interactive,
+                "interactive_note": clean_note,
+                "interactive_at": moment,
+            }
+
     def close(self, principal: dict[str, Any]) -> dict[str, Any]:
         with self.changed:
             self._require_command(principal)
@@ -1361,6 +1438,15 @@ class HubStore:
         if principal.get("role") == "conductor":
             return
         raise APIError(403, "Only the conductor or the hub admin may do this")
+
+    def _require_live_command(self, principal: dict[str, Any]) -> None:
+        """Re-check authority under the store lock so a concurrent demotion or
+        revocation after authenticate() cannot mutate another member."""
+        self._require_command(principal)
+        if principal.get("kind") == "member":
+            member_id = str(principal.get("id") or "")
+            if not member_id or self._conductor_id() != member_id:
+                raise APIError(403, "Only the conductor or the hub admin may do this")
 
     # ---- background sweeps --------------------------------------------------
 
@@ -1562,6 +1648,12 @@ class OrchestraHandler(BaseHTTPRequestHandler):
                 body = self._read_body()
                 self._respond(200, store.rename(
                     principal, str(body.get("member", "")), body.get("name"), body.get("keep_old", True),
+                ))
+                return
+            if self.command == "POST" and parsed.path == "/v1/interactive":
+                body = self._read_body()
+                self._respond(200, store.set_interactive(
+                    principal, str(body.get("member", "")), body.get("interactive"), body.get("note"),
                 ))
                 return
             if self.command == "POST" and parsed.path == "/v1/close":

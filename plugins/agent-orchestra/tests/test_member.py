@@ -553,6 +553,52 @@ class MemberTestCase(unittest.TestCase):
         self.assertIn("predates rename", str(caught.exception))
         self.assertNotIsInstance(caught.exception, APIError)
 
+    def test_interactive_toggle_syncs_through_monitor_and_surfaces_in_status(self):
+        created = self._create_hub()
+        conductor = self._join(created["conductor_invite"], "conductor", "Maestro")
+        minted = member_module.invite(conductor, role="player", parent="self", name="Cowbell")
+        player = self._join(minted["invite"], "player", "Cowbell")
+        player_id = player["member_id"]
+
+        result = member_module.set_interactive(conductor, "Cowbell", True, note="Queuebert backlog")
+        self.assertTrue(result["interactive"])
+        self.assertEqual(result["interactive_note"], "Queuebert backlog")
+
+        self._wait_for(
+            lambda: member_module.load_member(player_id).get("interactive") is True,
+            timeout=20,
+            what="interactive=True to reach player's member.json",
+        )
+        local = member_module.load_member(player_id)
+        self.assertEqual(local["interactive_note"], "Queuebert backlog")
+        self.assertIsNotNone(local["interactive_at"])
+        st = member_module.status(local)
+        self.assertTrue(st["interactive"])
+        self.assertEqual(st["interactive_note"], "Queuebert backlog")
+
+        off = member_module.set_interactive(conductor, "Cowbell", False)
+        self.assertFalse(off["interactive"])
+        self._wait_for(
+            lambda: member_module.load_member(player_id).get("interactive") is False,
+            timeout=20,
+            what="interactive=False to reach player's member.json",
+        )
+        local = member_module.load_member(player_id)
+        self.assertIsNone(local["interactive_note"])
+        self.assertIsNone(local["interactive_at"])
+
+    def test_interactive_on_older_hub_explains_the_404(self):
+        member = {"member_id": "mb_123456", "orchestra_id": "orc_1"}
+        self._patch(member_module, "ensure_hub_if_local", lambda member: None)
+
+        def missing(*_args, **_kwargs):
+            raise APIError(404, "Endpoint not found")
+        self._patch(member_module, "api_request", missing)
+        with self.assertRaises(OrchestraError) as caught:
+            member_module.set_interactive(member, "Cowbell", True)
+        self.assertIn("predates interactive mode", str(caught.exception))
+        self.assertNotIsInstance(caught.exception, APIError)
+
     def test_close_reaches_a_running_player_monitor(self):
         created = self._create_hub()
         conductor = self._join(created["conductor_invite"], "conductor", "Conductor")

@@ -273,13 +273,34 @@ class CodexWakeTests(unittest.TestCase):
 
     def test_monitor_adapter_only_wakes_codex_open_mailboxes(self):
         from agent_orchestra import member as transport
-        entity = {"member_id": self.mailbox, "provider": "codex", "expires_at": 9999999999}
+        entity = {"member_id": self.mailbox, "provider": "codex", "role": "player", "expires_at": 9999999999}
         with mock.patch.object(codex_wake, "wake") as wake:
             transport._wake_codex(entity)
             self.assertEqual(wake.call_count, 1)
+            self.assertEqual(wake.call_args.kwargs["extra_note"], transport.NON_INTERACTIVE_REMINDER)
+            transport._wake_codex({**entity, "interactive": True})
+            self.assertEqual(wake.call_args.kwargs["extra_note"], "")
+            transport._wake_codex({**entity, "role": "conductor"})
+            self.assertEqual(wake.call_args.kwargs["extra_note"], "")
             transport._wake_codex({**entity, "provider": "claude"})
             transport._wake_codex({**entity, "closed_at": 123})
-            self.assertEqual(wake.call_count, 1)
+            self.assertEqual(wake.call_count, 3)
+
+    def test_extra_note_appends_to_notice_and_still_cleans_up(self):
+        self.mail()
+        codex_wake.wake(
+            self.mailbox, buckets=self.buckets,
+            executable=Path("/bin/agent-orchestra"), id_flag="--member-id",
+            label="Agent Orchestra", extra_note="Route questions to conductor.",
+        )
+        queued = json.loads((self.root / "queue-state.json").read_text())
+        self.assertEqual(len(queued), 1)
+        text = queued[0]["input"][0]["text"]
+        self.assertIn("Route questions to conductor.", text)
+        self.assertTrue(codex_wake._is_notice(queued[0], self.mailbox, "Agent Orchestra"))
+        # Observed cleanup still recognizes and deletes the extended notice.
+        codex_wake.observed(self.mailbox, ["m_1"], label="Agent Orchestra")
+        self.assertEqual(json.loads((self.root / "queue-state.json").read_text()), [])
 
 
     def test_stale_heartbeat_does_not_spawn_a_second_live_monitor(self):

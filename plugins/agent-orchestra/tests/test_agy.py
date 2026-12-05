@@ -201,8 +201,17 @@ class WakeTests(unittest.TestCase):
         pane, agent, notice = self.type_text.call_args.args
         self.assertEqual((pane, agent), ("%7", "agy"))
         self.assertIn(f"inbox --provider agy --member-id {self.MEMBER} --claim --json", notice)
+        self.assertIn(member_module.NON_INTERACTIVE_REMINDER, notice)
         self.assertNotIn("\n", notice)
         self.assertTrue(self.type_text.call_args.kwargs["submit"])
+
+    def test_interactive_agy_player_omits_non_interactive_reminder(self):
+        self.deliver("m_" + "a" * 16)
+        member_module._wake_agy({**self.member, "interactive": True})
+        self.type_text.assert_called_once()
+        _, _, notice = self.type_text.call_args.args
+        self.assertNotIn(member_module.NON_INTERACTIVE_REMINDER, notice)
+        self.assertNotIn("\n", notice)
 
     def test_new_mail_waits_out_the_minute(self):
         self.deliver("m_" + "a" * 16)
