@@ -29,6 +29,8 @@ class Seat:
     # Set by agent-orchestra 0.2.9+ right before the conductor types into this
     # session. Nothing may reach the session until then, a nudge included.
     quiet_until: float = 0.0
+    # True when the conductor marked this player temporarily human-interactive.
+    interactive: bool = False
 
 
 def wakes(row: dict) -> bool:
@@ -71,7 +73,8 @@ def seats_by_pid() -> dict[int, Seat]:
             continue
         member_id = str(member.get("member_id") or path.parent.name)
         seat = Seat(member_id=member_id, name=str(member.get("name") or member_id),
-                    role=str(member.get("role") or "player"))
+                    role=str(member.get("role") or "player"),
+                    interactive=bool(member.get("interactive")))
         for item in (path.parent / "pending").glob("*.json"):
             row = _read(item)
             seat.unread += 1

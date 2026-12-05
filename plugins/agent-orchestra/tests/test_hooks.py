@@ -1327,6 +1327,27 @@ class SeatRecoveryTest(HooksTestCase):
         self.assertEqual(legacy["seat"], "unknown")
         self.assertEqual(legacy["unhandled"], 0)
         self.assertIsNone(legacy["oldest_unhandled_age"])
+        self.assertFalse(legacy["interactive"])
+        self.assertIsNone(legacy["interactive_note"])
+
+    def test_stop_hook_reminds_only_non_interactive_players_to_mail_conductor(self) -> None:
+        cases = (
+            ("normal player", {"role": "player"}, True),
+            ("explicitly non-interactive player", {"role": "player", "interactive": False}, True),
+            ("interactive player", {"role": "player", "interactive": True}, False),
+            ("conductor", {"role": "conductor"}, False),
+        )
+        for index, (label, overrides, expect_reminder) in enumerate(cases, start=1):
+            with self.subTest(label=label):
+                member_id = f"mb_mode{index:04d}"
+                member = self.make_member(member_id=member_id, **overrides)
+                self.add_message(member_id, f"m_{index:016x}", act="ask", need="status")
+                nudge = hooks._hook_message_nudge(member, self.provider, " while you were working")
+                self.assertIsNotNone(nudge)
+                if expect_reminder:
+                    self.assertIn(member_module.NON_INTERACTIVE_REMINDER, nudge or "")
+                else:
+                    self.assertNotIn(member_module.NON_INTERACTIVE_REMINDER, nudge or "")
 
 
 if __name__ == "__main__":

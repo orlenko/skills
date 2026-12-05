@@ -68,9 +68,22 @@ member's files. The seat's `owner_pid` is the agent process in the pane.
   instead of 10, even if the last message asks the user something, and says how
   many messages arrived. Mail older than the stop was already shown to the agent
   and doesn't count.
-- A player with no open task and no new mail is idle by design and is not
-  nudged. The conductor assigns work. The conductor itself is nudged like any
-  other session.
+- **Interactive players** (`interactive: true`, toggled explicitly by the
+  conductor via `agent-orchestra interactive MEMBER --on/--off`) and the
+  **conductor** are treated as human-attended sessions: they are nudged normally
+  even without open orchestra tasks, and a question for the user holds for two
+  hours before a single `HELD` check.
+- **Non-interactive players** (the default for players) have no human watching
+  their pane. If Jev reads the last message on an idle non-interactive player as
+  asking a person (`needs_human_p >= 0.5`), the nudger does **not** hold for two
+  hours and does not wait for an open `assign` task: after the normal idle
+  threshold it sends one redirect per chain telling the player to route
+  questions, blockers, or authorization requests to its orchestra conductor via
+  `ACT block` or `ACT ask` (or state plainly if it already mailed the conductor).
+  Once that redirect has been sent in a chain, it does not fall through to
+  generic continuation.
+- A non-interactive player with no open task, no new mail, and no question for a
+  person is idle by design and is not nudged. The conductor assigns work.
 - A nudge to a player with open tasks names them.
 
 ## Commands

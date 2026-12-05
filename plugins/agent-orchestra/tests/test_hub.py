@@ -1771,6 +1771,108 @@ class MemberHealthTests(HubStoreTests):
             self.store.status(player_a["row"])["members"], self.store.members()["members"]
         )
 
+    def test_interactive_mode_lifecycle_validation_and_events(self):
+        conductor, player_a, player_b, _d = self._orchestra()
+        self._drain(conductor)
+        self._drain(player_a)
+        self._drain(player_b)
+
+        # Default is non-interactive.
+        row = next(m for m in self.store.members()["members"] if m["id"] == player_a["member_id"])
+        self.assertFalse(row["interactive"])
+        self.assertIsNone(row["interactive_note"])
+        self.assertIsNone(row["interactive_at"])
+
+        # Players cannot toggle interactive mode.
+        with self.assertRaises(APIError) as denied:
+            self.store.set_interactive(player_a["row"], player_a["member_id"], True)
+        self.assertEqual(denied.exception.status, 403)
+
+        # Conductor itself is always interactive by role.
+        with self.assertRaises(APIError) as self_err:
+            self.store.set_interactive(conductor["row"], conductor["member_id"], True)
+        self.assertEqual(self_err.exception.status, 400)
+
+        # Strict type checks on interactive and note.
+        for bad_flag in ("true", 1, None):
+            with self.assertRaises(APIError) as caught:
+                self.store.set_interactive(conductor["row"], player_a["member_id"], bad_flag)
+            self.assertEqual(caught.exception.status, 400)
+        for bad_note in (123, ["x"], {"a": 1}):
+            with self.assertRaises(APIError) as caught:
+                self.store.set_interactive(conductor["row"], player_a["member_id"], True, bad_note)
+            self.assertEqual(caught.exception.status, 400)
+
+        # Conductor turns interactive on with a multi-line note; sanitized in metadata,
+        # never broadcast inside the sys event body.
+        on = self.store.set_interactive(
+            conductor["row"], "A", True, "  Queuebert\nbacklog\twork  "
+        )
+        self.assertTrue(on["interactive"])
+        self.assertEqual(on["interactive_note"], "Queuebert backlog work")
+        self.assertIsNotNone(on["interactive_at"])
+        first_at = on["interactive_at"]
+
+        events = [e["text"] for e in self.store.pending(player_a["row"], 0, 20)]
+        self.assertIn(f"interactive {player_a['member_id']} A on", events)
+        self.assertFalse(any("Queuebert" in e for e in events))
+        self._drain(player_a)
+
+        # Idempotent repeat keeps timestamp and emits no duplicate event.
+        again = self.store.set_interactive(
+            conductor["row"], player_a["member_id"], True, "Queuebert backlog work"
+        )
+        self.assertEqual(again["interactive_at"], first_at)
+        self.assertEqual(self.store.pending(player_a["row"], 0, 20), [])
+
+        # Turning off clears note and timestamp and emits an off event.
+        off = self.store.set_interactive({"kind": "admin"}, player_a["member_id"], False)
+        self.assertFalse(off["interactive"])
+        self.assertIsNone(off["interactive_note"])
+        self.assertIsNone(off["interactive_at"])
+        events = [e["text"] for e in self.store.pending(player_a["row"], 0, 20)]
+        self.assertIn(f"interactive {player_a['member_id']} A off", events)
+
+    def test_interactive_rechecks_live_conductor_and_clears_on_handover(self):
+        conductor, player_a, player_b, _d = self._orchestra()
+        stale_conductor = dict(conductor["row"])
+        self.store.set_interactive(conductor["row"], player_a["member_id"], True, "direct work")
+
+        # Promoting an interactive player clears its interactive flag.
+        self.store.set_conductor(conductor["row"], player_a["member_id"])
+        promoted = next(m for m in self.store.members()["members"] if m["id"] == player_a["member_id"])
+        self.assertEqual(promoted["role"], "conductor")
+        self.assertFalse(promoted["interactive"])
+        self.assertIsNone(promoted["interactive_note"])
+
+        # A stale principal captured before demotion cannot toggle another member.
+        with self.assertRaises(APIError) as demoted:
+            self.store.set_interactive(stale_conductor, player_b["member_id"], True)
+        self.assertEqual(demoted.exception.status, 403)
+
+    def test_legacy_members_table_gains_interactive_columns_idempotently(self):
+        import sqlite3
+
+        path = Path(self.state) / "legacy-members.sqlite"
+        legacy = sqlite3.connect(str(path))
+        legacy.executescript(
+            "CREATE TABLE members ("
+            "  id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL,"
+            "  role TEXT NOT NULL, parent TEXT, token_hash TEXT NOT NULL,"
+            "  joined_at REAL NOT NULL, last_seen_at REAL NOT NULL,"
+            "  presence TEXT NOT NULL DEFAULT 'connected', presence_changed_at REAL NOT NULL,"
+            "  revoked_at REAL, revoked_reason TEXT);"
+        )
+        legacy.commit()
+        legacy.close()
+        for _ in range(2):
+            store = HubStore(path)
+            try:
+                columns = {row["name"] for row in store.db.execute("PRAGMA table_info(members)")}
+                self.assertTrue({"interactive", "interactive_note", "interactive_at"} <= columns)
+            finally:
+                store.disconnect()
+
 
 if __name__ == "__main__":
     unittest.main()

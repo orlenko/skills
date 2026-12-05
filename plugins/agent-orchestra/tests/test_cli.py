@@ -70,6 +70,10 @@ DOCUMENTED = [
     ["rename", "aiq", "Harp"],
     ["rename", "mb_9d3aa5bcd065", "Maestro", "--drop-old", "--json"],
     ["hub", "rename", "aiq", "Harp", "--orchestra-id", "orc_1"],
+    ["interactive", "Cowbell", "--on", "--note", "Queuebert backlog", "--json"],
+    ["interactive", "Cowbell", "--off", "--json"],
+    ["hub", "interactive", "Cowbell", "--on", "--orchestra-id", "orc_1"],
+    ["hub", "interactive", "Cowbell", "--off", "--orchestra-id", "orc_1"],
     ["kick", "Harp", "--reason", "done"],
     ["conductor", "Harp"],
     ["podium", "status", "--json"],
@@ -211,7 +215,7 @@ class ParserTest(unittest.TestCase):
             self.parser.parse_args(["--version"])
         self.assertEqual(caught.exception.code, 0)
         self.assertEqual(out.getvalue().strip(), f"agent-orchestra {__version__}")
-        self.assertEqual(__version__, "0.2.32")
+        self.assertEqual(__version__, "0.2.33")
 
     def test_unknown_command_exits_non_zero(self) -> None:
         err = io.StringIO()
@@ -236,6 +240,22 @@ class ParserTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught, redirect_stderr(err):
             self.parser.parse_args(["hook-stop", "--provider", "cli"])
         self.assertNotEqual(caught.exception.code, 0)
+
+    def test_interactive_requires_on_or_off_and_rejects_note_with_off(self) -> None:
+        from agent_orchestra.core import OrchestraError
+
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as caught, redirect_stderr(err):
+            self.parser.parse_args(["interactive", "Cowbell"])
+        self.assertNotEqual(caught.exception.code, 0)
+        with self.assertRaises(SystemExit) as caught, redirect_stderr(err):
+            self.parser.parse_args(["interactive", "Cowbell", "--on", "--off"])
+        self.assertNotEqual(caught.exception.code, 0)
+        args = self.parser.parse_args(["interactive", "Cowbell", "--off", "--note", "x"])
+        with mock.patch("agent_orchestra.member.select_member", return_value={"member_id": "mb_1"}):
+            with self.assertRaises(OrchestraError) as note_err:
+                run(args)
+        self.assertIn("--note only applies with --on", str(note_err.exception))
 
 
 class ClaimReminderTest(unittest.TestCase):

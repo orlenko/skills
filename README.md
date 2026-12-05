@@ -380,8 +380,8 @@ $agent-orchestra:orchestra tasks
 $agent-orchestra:orchestra leave
 ```
 
-The bundled CLI adds `hub start|ensure|status|list|unit|invite|conductor|kick|close`
-plus `join`, `wait`, `finish`, `events`, `message`, and `close`:
+The bundled CLI adds `hub start|ensure|status|list|unit|invite|conductor|kick|nick|rename|interactive|close`
+plus `join`, `wait`, `finish`, `events`, `message`, `interactive`, and `close`:
 
 ```sh
 plugins/agent-orchestra/bin/agent-orchestra --help
@@ -555,8 +555,10 @@ question into a pane only when all of these hold:
 - tmux has seen no keyboard input for 5 minutes, or the Herdr composer has
   shown no draft or cursor movement for that interval;
 - TypeSafe Jev reads the screen as idle, with no question for the user
-  (after two hours unanswered, a question gets one line asking whether it
-  still needs a person).
+  (for human-attended sessions — standalone, conductor, or an orchestra player
+  marked `interactive` — a question holds two hours before one check; for a
+  non-interactive orchestra player, a question is redirected once per chain to
+  its conductor via orchestra mail).
 
 It asks whether the goal is done or blocked. If the agent said it was waiting
 on something and nothing in the footer is watching, it says that instead. Jev

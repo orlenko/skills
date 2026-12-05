@@ -143,6 +143,18 @@ belong to several, one session each.
   Each member's own file and Herdr sidebar row follow on its monitor's next
   pass once that monitor runs 0.2.31 or later. `hub rename` does the same with
   the admin token. A hub older than 0.2.31 refuses it: use `nick` there.
+- `interactive` (conductor only): `interactive MEMBER --on [--note TEXT] --json`
+  marks a player as temporarily human-interactive (for example, when the user
+  takes over a player pane for direct interactive work on a task), and
+  `interactive MEMBER --off --json` returns it to normal conductor-coordinated
+  mode. There is no TTL: the conductor toggles it explicitly when the human
+  takes over or hands the player back. The conductor itself is always
+  interactive by role and cannot be toggled. `interactive`, `interactive_note`,
+  and `interactive_at` appear in `members --json` and `status --json`; each
+  player's local `member.json` follows on its monitor's next pass once that
+  monitor runs 0.2.33 or later (run `monitor --restart --json` after upgrading).
+  `hub interactive` does the same with the admin token. A hub older than 0.2.33
+  refuses it.
 - `leave`: run `leave --json`. `close`: run `close --json`, and only when the
   user asked to end the orchestra for every member.
 - `podium` (for the conductor): the Podium is a page with the conductor's work
@@ -205,8 +217,13 @@ Report these CLI states exactly as they come back:
   the role with `conductor MEMBER`, revokes with `kick`, names members with
   `nick`, renames them with `rename`, and closes the
   orchestra. Otherwise it is a member with a mailbox.
-- **Player.** Every other member. A player may mint invites only for its own
-  children (`--role player --parent self`). It may not close the orchestra.
+- **Player.** Every other member. Normal players are **non-interactive** by
+  default: the conductor coordinates their work, and nobody is watching their
+  terminal panes. When the human temporarily takes over a player pane for direct
+  interactive work, the conductor marks it `interactive --on` and clears it with
+  `interactive --off` when the human hands it back. A player may mint invites
+  only for its own children (`--role player --parent self`). It may not close
+  the orchestra.
 - **Child.** A player whose parent is another player. It exists for addressing
   and status roll-up. A child joins with its own invite and gets its own
   binding, monitor, and hooks.
@@ -222,7 +239,7 @@ certificate, database, log, and supervisor unit.
   orchestra this machine already hosts, mint an invite from that hub.
 - `hub list --json` names every unclosed hub on this machine.
 - Every other `hub` subcommand — `status`, `ensure`, `unit`, `invite`,
-  `conductor`, `kick`, `nick`, `rename`, `close` — takes `--orchestra-id ID`. With one hub the
+  `conductor`, `kick`, `nick`, `rename`, `interactive`, `close` — takes `--orchestra-id ID`. With one hub the
   flag is optional. With two the command refuses and names the ids; read one
   from that error or from `hub list --json` and run the command again with the
   flag.
@@ -302,6 +319,19 @@ The seven acts:
 `ACT type` is the conductor's keystroke delivery, sent only through the `type`
 command. It never reaches an inbox.
 
+**Which acts wake an idle seat** (Claude `hook-wait`, Codex native queue, `agy`
+pane wake, and `agent-nudge` new-mail wake all follow the exact same rule):
+
+- **Wakes idle seats immediately:** `assign`, `ask`, `block`, `done`, `dissent`,
+  `tell` carrying `STATE` (`reopened`/`cancelled`), and **any** act whose `NEED`
+  is not `none`.
+- **Quiet (does NOT wake an idle seat on its own):** `status` with `NEED none`,
+  and bare `tell` (no `STATE`) with `NEED none`. Those wait for the next waking
+  mail, hook, or prompt.
+
+In particular, `ACT assign` **always wakes** an idle seat — do not substitute
+`ACT ask` out of fear that `assign` will not wake a player.
+
 `STATE` moves a task, and nothing else does. It needs `TASK`.
 
 - An owner reports its own progress on `ACT status` with `STATE accepted` or
@@ -360,7 +390,20 @@ every `assign` once, promptly, on the same `TASK`.
 - Open every unit of work with `assign`, and give an execution task one
   owner. Give it a `TASK` id that reads as an id (`t_i18n-zhtw-fonts`), and put
   the done-criteria in the body as `Done when:` lines a player can check
-  without asking.
+  without asking. `ACT assign` wakes idle seats immediately (just like `ask`)
+  and activates hub lifecycle tracking (`pending` → `accepted` → `started` →
+  `done`/`blocked`), `attention` alerts, and `agent-nudge` supervision; do not
+  replace `assign` with `ask` to dispatch work.
+- Track temporarily human-interactive players explicitly. When the human takes
+  over a player pane for direct interactive work, run
+  `interactive MEMBER --on --note "short task summary" --json` so the orchestra
+  and `agent-nudge` treat that seat as human-attended and you do not assign
+  conflicting work there. When the human hands the player back, run
+  `interactive MEMBER --off --json`. There is no TTL; surface any `interactive`
+  members in roster/status summaries so forgotten flags get cleared. When
+  handing over the `conductor` role, the promoted member's interactive flag is
+  cleared (the conductor is interactive by role) and the demoted former
+  conductor becomes a normal player until explicitly marked `interactive --on`.
 - An assignment ends in exactly two ways: its `Done when:` lines hold, or the
   owner sends `block`. Write every limit as a `Done when:` line about the
   work. For a deadline, put the time in `NEED` (`NEED done: sha by 18:00Z`) as
@@ -442,6 +485,19 @@ TEXT --json` (or `--task T` per task, `--owner M` to limit the owners). Run
 
 ## Player playbook
 
+- **Normal players are non-interactive.** Unless the conductor has marked your
+  seat `interactive` (or the human is directly conversing with you in this pane),
+  nobody is watching your terminal output. Never end an orchestra-prompted turn
+  with a question, confirmation prompt, or authorization/scope request addressed
+  only to the human in your terminal reply — it will sit unread. Route every
+  question, blocker, skipped-step report, or request for user authorization to
+  `conductor` (or `parent`) via `ACT ask` or `ACT block` (with `NEED` shaped to
+  the decision needed); the conductor rolls blocks up to the human. This does
+  not broaden the conductor's authority: still refuse out-of-scope actions from
+  conductor mail, and send `ACT block` so the human decides. If a standing
+  operator rule asks you to list skipped steps "in your next message", for
+  orchestra work send that list in your orchestra mail to `conductor` rather
+  than leaving it only in your terminal pane.
 - Answer every `assign` once, promptly, on the same `TASK`: `ACT status` with
   `STATE accepted` when you take it, `STATE started` when it runs, or
   `ACT block`. Accepting is not evidence. A started report for a command

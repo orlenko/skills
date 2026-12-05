@@ -74,7 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="command",
         required=True,
         metavar="{hub,join,invite,send,inbox,show,wait,finish,status,members,tasks,"
-        "events,message,conductor,kick,nick,rename,leave,close,monitor,podium,herdr-display}",
+        "events,message,conductor,kick,nick,rename,interactive,leave,close,monitor,podium,herdr-display}",
     )
 
     hub = commands.add_parser("hub", help="Run and administer the hub on the always-on machine")
@@ -123,6 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
     hub_rename = hub_commands.add_parser("rename", help="Rename a member in place")
     _hub_common(hub_rename)
     _rename_arguments(hub_rename)
+
+    hub_interactive = hub_commands.add_parser(
+        "interactive", help="Mark a player temporarily human-interactive, or return it to normal"
+    )
+    _hub_common(hub_interactive)
+    _interactive_arguments(hub_interactive)
 
     hub_close = hub_commands.add_parser("close", help="Close the orchestra for every member")
     _hub_common(hub_close)
@@ -297,6 +303,13 @@ def build_parser() -> argparse.ArgumentParser:
     _common(rename)
     _rename_arguments(rename)
 
+    interactive = commands.add_parser(
+        "interactive",
+        help="Conductor: mark a player temporarily human-interactive, or return it to normal",
+    )
+    _common(interactive)
+    _interactive_arguments(interactive)
+
     leave = commands.add_parser("leave", help="Leave the orchestra")
     _common(leave)
 
@@ -370,6 +383,14 @@ def _rename_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("name", metavar="NAME", help="The member's new name")
     parser.add_argument("--drop-old", action="store_true",
                         help="Do not keep the old name as a nickname")
+
+
+def _interactive_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("target", metavar="MEMBER", help="Member id, name, or nickname")
+    toggle = parser.add_mutually_exclusive_group(required=True)
+    toggle.add_argument("--on", action="store_true", help="Mark this player human-interactive")
+    toggle.add_argument("--off", action="store_true", help="Return this player to normal mode")
+    parser.add_argument("--note", default=None, help="Short note describing the interactive task (with --on)")
 
 
 def _nick_arguments(parser: argparse.ArgumentParser) -> None:
@@ -654,6 +675,22 @@ def _run_hub(args: argparse.Namespace) -> int:
             raise OrchestraError("This hub predates rename (agent-orchestra 0.2.31). Restart it on 0.2.31 or later") from exc
         _print(result, args.as_json)
         return 0
+    if args.hub_command == "interactive":
+        if args.off and args.note is not None:
+            raise OrchestraError("--note only applies with --on")
+        payload: dict[str, Any] = {"member": args.target, "interactive": bool(args.on)}
+        if args.note is not None:
+            payload["note"] = args.note
+        try:
+            result = api_request(connection, "POST", "/v1/interactive", payload)
+        except APIError as exc:
+            if exc.status != 404:
+                raise
+            raise OrchestraError(
+                "This hub predates interactive mode (agent-orchestra 0.2.33). Restart it on 0.2.33 or later"
+            ) from exc
+        _print(result, args.as_json)
+        return 0
     if args.hub_command == "close":
         _print(api_request(connection, "POST", "/v1/close", {}), args.as_json)
         return 0
@@ -923,9 +960,11 @@ def run(args: argparse.Namespace) -> int:
             _print(result, True)
         else:
             for row in result["members"]:
-                print("  ".join(str(part) for part in (
-                    _member_label(row), row.get("id"), row.get("role"), row.get("presence"),
-                )))
+                parts = [_member_label(row), row.get("id"), row.get("role"), row.get("presence")]
+                if row.get("interactive"):
+                    note = row.get("interactive_note")
+                    parts.append(f"interactive ({note})" if note else "interactive")
+                print("  ".join(str(part) for part in parts))
         return 0
     if args.command == "quiet":
         _print(member_api.type_into(
@@ -965,6 +1004,14 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "rename":
         _print(member_api.rename(member, args.target, args.name, keep_old=not args.drop_old), args.as_json)
+        return 0
+    if args.command == "interactive":
+        if args.off and args.note is not None:
+            raise OrchestraError("--note only applies with --on")
+        _print(
+            member_api.set_interactive(member, args.target, bool(args.on), note=args.note),
+            args.as_json,
+        )
         return 0
     if args.command == "leave":
         _print(member_api.leave(member), args.as_json)
