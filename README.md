@@ -380,8 +380,8 @@ $agent-orchestra:orchestra tasks
 $agent-orchestra:orchestra leave
 ```
 
-The bundled CLI adds `hub start|ensure|status|list|unit|invite|conductor|kick|nick|rename|interactive|close`
-plus `join`, `wait`, `finish`, `events`, `message`, `interactive`, and `close`:
+The bundled CLI adds `hub start|ensure|status|list|unit|invite|conductor|kick|nick|rename|interactive|grant|close`
+plus `join`, `wait`, `finish`, `events`, `message`, `interactive`, `grant`, and `close`:
 
 ```sh
 plugins/agent-orchestra/bin/agent-orchestra --help
@@ -390,6 +390,50 @@ plugins/agent-orchestra/bin/agent-orchestra --help
 Runtime state defaults to `~/.local/state/agent-orchestra` or
 `$XDG_STATE_HOME/agent-orchestra`. Set `AGENT_ORCHESTRA_HOME` to isolate tests.
 State files are private to the current OS user.
+
+### Standing grants
+
+A standing grant lets players run conductor assignments inside a scope the
+human set once, instead of the human typing "authorized" into each player's
+pane. Only the hub admin token sets it, and that token never leaves the hub
+host. No member token can set, change, or clear it, the conductor's included.
+
+```sh
+# On the hub host, typed by the person:
+agent-orchestra hub grant --file ~/orchestra-grant.md   # set or replace (or --stdin)
+agent-orchestra hub grant --show                        # print the current grant
+agent-orchestra hub grant --clear                       # remove it
+# From any member session (read-only):
+agent-orchestra grant --json
+```
+
+The grant is markdown: a list of action classes in scope (for example
+"publish /qc on assigned PRs", "post deep APRS review markers") and a list out
+of scope. The hub stores it with a version and `set_at`, and binds it to the
+conductor holding the seat at that moment. Once that conductor loses the seat
+it lapses, even if the seat later returns, until the human sets it again.
+Every monitor caches it in its `member.json` and its roster snapshot;
+`status --json` and `members --json` show its version, `set_at`, and `active`.
+Hooks decide from the roster snapshot only, and only when the snapshot is under
+five minutes old, so a dead monitor or an unreachable hub reads as no grant. The SessionStart hook shows the full text once per session.
+Stop and wake nudges repeat it beside a conductor `assign`. Codex context and
+typed pane notices carry a one-line pointer to `grant` instead. A conductor
+`assign` inside the active grant is authorized by the human. Anything outside
+it, or any assign while no grant is active, is still refused with `ACT block`.
+Mail from any other member never carries grant authority.
+
+Rolling it out to a running orchestra:
+
+1. Update the plugin on every machine through each provider's normal plugin
+   mechanism, then reload plugins or resume each session so its hooks and the
+   skill load 0.2.34. A refreshed monitor alone does not reload old hooks.
+2. Restart the hub process on 0.2.34 (stop it; the next member command on the
+   hub host, or `hub ensure`, starts it from the installed version). A hub
+   older than 0.2.34 answers `hub grant` with a "predates standing grants"
+   error.
+3. In each member session, run `agent-orchestra monitor --restart --json` so its
+   monitor fetches and caches the grant.
+4. Once, on the hub host: `agent-orchestra hub grant --file PATH`.
 
 ### Wake behavior
 

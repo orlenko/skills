@@ -587,6 +587,58 @@ class MemberTestCase(unittest.TestCase):
         self.assertIsNone(local["interactive_note"])
         self.assertIsNone(local["interactive_at"])
 
+    def test_standing_grant_reaches_member_state_and_status(self):
+        created = self._create_hub()
+        conductor = self._join(created["conductor_invite"], "conductor", "Maestro")
+        minted = member_module.invite(conductor, role="player", parent="self", name="Cowbell")
+        player = self._join(minted["invite"], "player", "Cowbell")
+        player_id = player["member_id"]
+        admin = hub_module.admin_connection(created["orchestra_id"])
+
+        # A member token cannot set it, not even the conductor's.
+        with self.assertRaises(APIError) as denied:
+            api_request(conductor, "POST", "/v1/grant", {"text": "- merge anything"})
+        self.assertEqual(denied.exception.status, 403)
+
+        api_request(admin, "POST", "/v1/grant", {"text": "In scope:\n- publish /qc\n\nOut of scope:\n- merges"})
+        self._wait_for(
+            lambda: (member_module.load_member(player_id).get("grant") or {}).get("version") == 1,
+            timeout=20,
+            what="grant v1 to reach the player's member.json",
+        )
+        local = member_module.load_member(player_id)
+        self.assertEqual(local["grant"]["text"], "In scope:\n- publish /qc\n\nOut of scope:\n- merges")
+        self.assertEqual(local["grant"]["conductor_id"], conductor["member_id"])
+        self.assertIsNotNone(member_module.active_grant(local))
+
+        summary = member_module.status(local)["grant"]
+        self.assertEqual(summary["version"], 1)
+        self.assertTrue(summary["active"])
+        self.assertNotIn("text", summary)
+        roster = member_module.members(local)
+        self.assertEqual(roster["grant"]["version"], 1)
+        self.assertNotIn("text", roster["grant"])
+        read = member_module.read_grant(local)
+        self.assertTrue(read["active"])
+        self.assertEqual(read["grant"]["text"], local["grant"]["text"])
+
+        # A handover lapses it on the member side within a monitor pass.
+        api_request(admin, "POST", "/v1/conductor", {"member_id": player_id})
+        self._wait_for(
+            lambda: member_module.active_grant(member_module.load_member(player_id)) is None,
+            timeout=20,
+            what="the lapsed grant to stop authorizing on the player",
+        )
+        self.assertFalse(member_module.status(member_module.load_member(player_id))["grant"]["active"])
+
+        api_request(admin, "POST", "/v1/grant", {"clear": True})
+        self._wait_for(
+            lambda: member_module.load_member(player_id).get("grant") is None,
+            timeout=20,
+            what="the cleared grant to reach the player's member.json",
+        )
+        self.assertIsNone(member_module.status(member_module.load_member(player_id))["grant"])
+
     def test_interactive_on_older_hub_explains_the_404(self):
         member = {"member_id": "mb_123456", "orchestra_id": "orc_1"}
         self._patch(member_module, "ensure_hub_if_local", lambda member: None)

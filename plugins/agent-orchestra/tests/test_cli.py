@@ -74,6 +74,11 @@ DOCUMENTED = [
     ["interactive", "Cowbell", "--off", "--json"],
     ["hub", "interactive", "Cowbell", "--on", "--orchestra-id", "orc_1"],
     ["hub", "interactive", "Cowbell", "--off", "--orchestra-id", "orc_1"],
+    ["hub", "grant", "--file", "grant.md", "--orchestra-id", "orc_1"],
+    ["hub", "grant", "--stdin", "--json"],
+    ["hub", "grant", "--show"],
+    ["hub", "grant", "--clear", "--orchestra-id", "orc_1", "--json"],
+    ["grant", "--json"],
     ["kick", "Harp", "--reason", "done"],
     ["conductor", "Harp"],
     ["podium", "status", "--json"],
@@ -215,7 +220,7 @@ class ParserTest(unittest.TestCase):
             self.parser.parse_args(["--version"])
         self.assertEqual(caught.exception.code, 0)
         self.assertEqual(out.getvalue().strip(), f"agent-orchestra {__version__}")
-        self.assertEqual(__version__, "0.2.33")
+        self.assertEqual(__version__, "0.2.34")
 
     def test_unknown_command_exits_non_zero(self) -> None:
         err = io.StringIO()
@@ -256,6 +261,22 @@ class ParserTest(unittest.TestCase):
             with self.assertRaises(OrchestraError) as note_err:
                 run(args)
         self.assertIn("--note only applies with --on", str(note_err.exception))
+
+
+    def test_hub_grant_takes_exactly_one_action_and_members_cannot_set_one(self) -> None:
+        err = io.StringIO()
+        for argv in (["hub", "grant"], ["hub", "grant", "--show", "--clear"],
+                     ["hub", "grant", "--file", "g.md", "--stdin"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught, redirect_stderr(err):
+                    self.parser.parse_args(argv)
+                self.assertNotEqual(caught.exception.code, 0)
+        # The member command only reads: it takes no text and no file.
+        for argv in (["grant", "--file", "g.md"], ["grant", "--clear"], ["grant", "text"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught, redirect_stderr(err):
+                    self.parser.parse_args(argv)
+                self.assertNotEqual(caught.exception.code, 0)
 
 
 class ClaimReminderTest(unittest.TestCase):

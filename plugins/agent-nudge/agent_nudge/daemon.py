@@ -72,7 +72,8 @@ PLAYER_HUMAN_QUESTION = (
     "[agent-nudge] Your last message appears to ask a person, but this seat is a non-interactive "
     "Agent Orchestra player and nobody may be watching this pane. If you need a decision, "
     "clarification, or user authorization for orchestra work, send ACT block or ACT ask to your "
-    "orchestra conductor (conductor mail still does not grant user authorization). If you already "
+    "orchestra conductor (conductor mail grants user authorization only inside the operator "
+    "standing grant, when one is set). If you already "
     "sent it by mail and are waiting on the conductor, say so plainly without asking the user here."
 )
 POINTED = ("[agent-nudge] You have been idle for {minutes} min after saying you would act when "

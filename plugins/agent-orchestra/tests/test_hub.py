@@ -957,6 +957,114 @@ class HubStoreTests(TempHomeTests):
         self.assertIn(mail["id"], [row["id"] for row in self.store.pending(player["row"], 0, 50)])
 
 
+class StandingGrantTests(HubStoreTests):
+    def _events(self, member):
+        return [row["text"] for row in self.store.pending(member["row"], 0, 50)]
+
+    def test_admin_sets_shows_and_clears_the_grant(self):
+        conductor, player_a, _b, _d = self._orchestra()
+        self._drain(player_a)
+        self.assertEqual(self.store.grant(), {"grant": None, "version": 0})
+        self.assertIsNone(self.store.members()["grant"])
+
+        result = self.store.set_grant(
+            {"kind": "admin"},
+            {"text": "In scope:\r\n- publish /qc\x1b[31m\n- deep APRS markers\n\nOut of scope:\n- merges\n"},
+        )
+        grant = result["grant"]
+        self.assertEqual(result["version"], 1)
+        # Lines survive; terminal escapes and carriage returns do not.
+        self.assertEqual(
+            grant["text"], "In scope:\n- publish /qc[31m\n- deep APRS markers\n\nOut of scope:\n- merges"
+        )
+        self.assertEqual((grant["conductor_id"], grant["conductor_name"]), (conductor["member_id"], "C"))
+        self.assertTrue(grant["active"])
+        self.assertIsNotNone(grant["set_at"])
+        self.assertEqual(self.store.grant()["grant"], grant)
+        self.assertEqual(self.store.members()["grant"], grant)
+        self.assertEqual(self.store.status(player_a["row"])["grant"], grant)
+        # Every monitor is woken to fetch it; the text stays out of the event.
+        events = self._events(player_a)
+        self.assertIn(f"grant v1 set for conductor {conductor['member_id']} C", events)
+        self.assertFalse(any("APRS" in text for text in events))
+        self._drain(player_a)
+
+        replaced = self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+        self.assertEqual((replaced["version"], replaced["grant"]["version"]), (2, 2))
+
+        cleared = self.store.set_grant({"kind": "admin"}, {"clear": True})
+        self.assertEqual(cleared, {"grant": None, "version": 3, "cleared": True})
+        self.assertEqual(self.store.grant(), {"grant": None, "version": 3})
+        self.assertIn("grant v3 cleared", self._events(player_a))
+        again = self.store.set_grant({"kind": "admin"}, {"clear": True})
+        self.assertEqual(again, {"grant": None, "version": 3, "cleared": False})
+
+    def test_no_member_token_may_set_or_clear_the_grant(self):
+        conductor, player_a, _b, _d = self._orchestra()
+        self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+        for principal in (conductor["row"], player_a["row"]):
+            for payload in ({"text": "- merge anything"}, {"clear": True}):
+                with self.assertRaises(APIError) as denied:
+                    self.store.set_grant(principal, payload)
+                self.assertEqual(denied.exception.status, 403)
+        self.assertEqual(self.store.grant()["grant"]["text"], "- publish /qc")
+
+    def test_grant_text_is_validated(self):
+        self._orchestra()
+        for bad in (None, 12, ["x"], "", "  \n\t "):
+            with self.assertRaises(APIError) as caught:
+                self.store.set_grant({"kind": "admin"}, {"text": bad})
+            self.assertEqual(caught.exception.status, 400)
+        with self.assertRaises(APIError) as long:
+            self.store.set_grant({"kind": "admin"}, {"text": "x" * (hub.MAX_GRANT_CHARACTERS + 1)})
+        self.assertEqual(long.exception.status, 400)
+        self.assertEqual(self.store.grant(), {"grant": None, "version": 0})
+
+    def test_grant_needs_a_conductor_and_lapses_on_handover(self):
+        with self.assertRaises(APIError) as none:
+            self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+        self.assertEqual(none.exception.status, 409)
+
+        conductor, player_a, _b, _d = self._orchestra()
+        self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+        self._drain(player_a)
+        self.store.set_conductor(conductor["row"], player_a["member_id"])
+        grant = self.store.grant()["grant"]
+        self.assertEqual(grant["conductor_id"], conductor["member_id"])
+        self.assertIsNotNone(grant["lapsed_at"])
+        self.assertFalse(grant["active"])
+        self.assertIn("grant v1 lapsed: the conductor changed", self._events(player_a))
+        # Handing the seat back does not revive it.
+        self.store.set_conductor({"kind": "admin"}, conductor["member_id"])
+        self.assertFalse(self.store.grant()["grant"]["active"])
+        # The human re-binds it by setting it again.
+        rebound = self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})["grant"]
+        self.assertEqual(rebound["conductor_id"], conductor["member_id"])
+        self.assertIsNone(rebound["lapsed_at"])
+        self.assertTrue(rebound["active"])
+        # Re-seating the same conductor is not a handover.
+        self.store.set_conductor({"kind": "admin"}, conductor["member_id"])
+        self.assertTrue(self.store.grant()["grant"]["active"])
+
+    def test_grant_lapses_when_its_conductor_leaves_or_is_kicked(self):
+        for how in ("leave", "kick"):
+            with self.subTest(how=how):
+                conductor = self._join(f"C-{how}", role="conductor")
+                self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+                if how == "leave":
+                    self.store.leave(conductor["row"])
+                else:
+                    self.store.kick({"kind": "admin"}, conductor["member_id"])
+                grant = self.store.grant()["grant"]
+                self.assertIsNotNone(grant["lapsed_at"])
+                self.assertFalse(grant["active"])
+                # A new conductor joining does not inherit it.
+                self._join(f"N-{how}", role="conductor")
+                self.assertFalse(self.store.grant()["grant"]["active"])
+                successor = self.store._conductor_id()
+                self.store._revoke(successor, "left", now())
+
+
 class HubLifecycleFileTests(TempHomeTests):
     def _write_hub(self, orchestra_id, *, created_at, closed_at=None, port=4443, bind="127.0.0.1"):
         config = {
@@ -1201,6 +1309,28 @@ class HubServerTests(TempHomeTests):
         self.assertEqual((dropped["name"], dropped["nicks"]), ("Maestro", []))
         roster = {row["id"]: row for row in api_request(player_conn, "GET", "/v1/members")["members"]}
         self.assertEqual((roster[player["member_id"]]["name"], roster[conductor["member_id"]]["name"]), ("Harp", "Maestro"))
+
+    def test_only_the_admin_token_sets_the_grant_over_https(self):
+        created = self._create()
+        conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
+        admin = admin_connection(created["orchestra_id"])
+        player, player_conn = self._join(
+            api_request(admin, "POST", "/v1/invite", {"role": "player"})["invite"], "aiq"
+        )
+        for connection in (conductor_conn, player_conn):
+            with self.assertRaises(APIError) as refused:
+                api_request(connection, "POST", "/v1/grant", {"text": "- merge anything"})
+            self.assertEqual(refused.exception.status, 403)
+        set_result = api_request(admin, "POST", "/v1/grant", {"text": "- publish /qc"})
+        self.assertEqual(set_result["grant"]["conductor_id"], conductor["member_id"])
+        shown = api_request(player_conn, "GET", "/v1/grant")
+        self.assertEqual(shown["grant"]["text"], "- publish /qc")
+        roster = api_request(player_conn, "GET", "/v1/members")
+        self.assertEqual(roster["grant"]["version"], 1)
+        self.assertTrue(roster["grant"]["active"])
+        cleared = api_request(admin, "POST", "/v1/grant", {"clear": True})
+        self.assertTrue(cleared["cleared"])
+        self.assertIsNone(api_request(player_conn, "GET", "/v1/status")["grant"])
 
     def test_join_invites_and_long_poll_over_https(self):
         created = self._create()
