@@ -518,6 +518,7 @@ class HubStore:
                 (moment, member_id, digest),
             )
             if role == "conductor":
+                self._lapse_grant()
                 self._set("conductor_id", member_id)
             member = self._member(member_id) or {}
             self._emit(f"presence {member_id} {member['name']} joined", member_id)
@@ -1235,6 +1236,7 @@ class HubStore:
         )
         if self._get("conductor_id") == member_id:
             self._set("conductor_id", None)
+            self._lapse_grant()
         self._emit(f"presence {member_id} {row['name']} {reason}", member_id)
 
     def set_conductor(self, principal: dict[str, Any], member_id: str) -> dict[str, Any]:
@@ -1244,6 +1246,8 @@ class HubStore:
             target = self._active_member(self._lookup(str(member_id)))
             assert target is not None
             previous = self._conductor_id()
+            if previous != target["id"]:
+                self._lapse_grant()
             if previous and previous != target["id"]:
                 self.db.execute(
                     "UPDATE members SET role='player', interactive=0, interactive_note=NULL,"
@@ -1400,7 +1404,8 @@ class HubStore:
 
     def _grant_view(self) -> dict[str, Any] | None:
         """The grant as members see it. It binds to the conductor the human
-        set it for: after any handover it reads inactive until set again."""
+        set it for: once that conductor loses the seat it stays lapsed, even if
+        the seat comes back, until the human sets it again."""
         grant = self._get("grant")
         if not isinstance(grant, dict) or not grant.get("text"):
             return None
@@ -1411,8 +1416,18 @@ class HubStore:
             "set_at": grant.get("set_at"),
             "conductor_id": grant.get("conductor_id"),
             "conductor_name": grant.get("conductor_name"),
-            "active": bool(conductor_id) and grant.get("conductor_id") == conductor_id,
+            "lapsed_at": grant.get("lapsed_at"),
+            "active": (bool(conductor_id) and grant.get("conductor_id") == conductor_id
+                       and grant.get("lapsed_at") is None),
         }
+
+    def _lapse_grant(self) -> None:
+        """Called under the lock wherever the conductor seat changes hands."""
+        grant = self._get("grant")
+        if not isinstance(grant, dict) or grant.get("lapsed_at") is not None:
+            return
+        self._set("grant", {**grant, "lapsed_at": now()})
+        self._emit(f"grant v{grant.get('version')} lapsed: the conductor changed", None)
 
     def grant(self) -> dict[str, Any]:
         with self.lock:

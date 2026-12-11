@@ -1027,14 +1027,42 @@ class StandingGrantTests(HubStoreTests):
 
         conductor, player_a, _b, _d = self._orchestra()
         self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+        self._drain(player_a)
         self.store.set_conductor(conductor["row"], player_a["member_id"])
         grant = self.store.grant()["grant"]
         self.assertEqual(grant["conductor_id"], conductor["member_id"])
+        self.assertIsNotNone(grant["lapsed_at"])
         self.assertFalse(grant["active"])
-        # The human re-binds it to the new conductor by setting it again.
+        self.assertIn("grant v1 lapsed: the conductor changed", self._events(player_a))
+        # Handing the seat back does not revive it.
+        self.store.set_conductor({"kind": "admin"}, conductor["member_id"])
+        self.assertFalse(self.store.grant()["grant"]["active"])
+        # The human re-binds it by setting it again.
         rebound = self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})["grant"]
-        self.assertEqual(rebound["conductor_id"], player_a["member_id"])
+        self.assertEqual(rebound["conductor_id"], conductor["member_id"])
+        self.assertIsNone(rebound["lapsed_at"])
         self.assertTrue(rebound["active"])
+        # Re-seating the same conductor is not a handover.
+        self.store.set_conductor({"kind": "admin"}, conductor["member_id"])
+        self.assertTrue(self.store.grant()["grant"]["active"])
+
+    def test_grant_lapses_when_its_conductor_leaves_or_is_kicked(self):
+        for how in ("leave", "kick"):
+            with self.subTest(how=how):
+                conductor = self._join(f"C-{how}", role="conductor")
+                self.store.set_grant({"kind": "admin"}, {"text": "- publish /qc"})
+                if how == "leave":
+                    self.store.leave(conductor["row"])
+                else:
+                    self.store.kick({"kind": "admin"}, conductor["member_id"])
+                grant = self.store.grant()["grant"]
+                self.assertIsNotNone(grant["lapsed_at"])
+                self.assertFalse(grant["active"])
+                # A new conductor joining does not inherit it.
+                self._join(f"N-{how}", role="conductor")
+                self.assertFalse(self.store.grant()["grant"]["active"])
+                successor = self.store._conductor_id()
+                self.store._revoke(successor, "left", now())
 
 
 class HubLifecycleFileTests(TempHomeTests):

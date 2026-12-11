@@ -622,6 +622,15 @@ class MemberTestCase(unittest.TestCase):
         self.assertTrue(read["active"])
         self.assertEqual(read["grant"]["text"], local["grant"]["text"])
 
+        # A handover lapses it on the member side within a monitor pass.
+        api_request(admin, "POST", "/v1/conductor", {"member_id": player_id})
+        self._wait_for(
+            lambda: member_module.active_grant(member_module.load_member(player_id)) is None,
+            timeout=20,
+            what="the lapsed grant to stop authorizing on the player",
+        )
+        self.assertFalse(member_module.status(member_module.load_member(player_id))["grant"]["active"])
+
         api_request(admin, "POST", "/v1/grant", {"clear": True})
         self._wait_for(
             lambda: member_module.load_member(player_id).get("grant") is None,

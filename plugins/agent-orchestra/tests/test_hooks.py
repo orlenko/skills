@@ -1362,10 +1362,24 @@ class StandingGrantHookTest(HooksTestCase):
             "set_at": self.clock - 60,
             "conductor_id": CONDUCTOR["id"],
             "conductor_name": CONDUCTOR["name"],
+            "lapsed_at": None,
             "active": True,
         }
         value.update(overrides)
         return value
+
+    def make_member(self, member_id: str = "mb_aaaa1111", **overrides: Any) -> dict[str, Any]:
+        """A member whose monitor just wrote its roster snapshot, with the
+        grant (if any) in both places a real pass puts it."""
+        snapshot_age = overrides.pop("snapshot_age", 10.0)
+        member = super().make_member(member_id, **overrides)
+        atomic_write_json(runtime_dir() / f"{member_id}.members.json", {
+            "fetched_at": now() - snapshot_age,
+            "conductor_id": CONDUCTOR["id"],
+            "members": [],
+            "grant": member.get("grant"),
+        })
+        return member
 
     def test_session_start_shows_the_grant_without_any_mail(self) -> None:
         self.make_member(grant=self.grant())
@@ -1374,7 +1388,8 @@ class StandingGrantHookTest(HooksTestCase):
         stamp = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(self.clock - 60))
         self.assertIn(f"Operator standing grant (set by the human on the hub host at {stamp}, v3)", context)
         self.assertIn(GRANT_TEXT, context)
-        self.assertIn(f"An ACT assign from the conductor maestro ({CONDUCTOR['id']})", context)
+        self.assertIn(f"An ACT assign whose sender id is {CONDUCTOR['id']} (the conductor)", context)
+        self.assertNotIn("maestro", context.split("--- end operator standing grant ---")[1])
         self.assertIn("Outside it, ACT block to the conductor.", context)
 
     def test_prompts_do_not_repeat_the_grant(self) -> None:
@@ -1382,10 +1397,24 @@ class StandingGrantHookTest(HooksTestCase):
         self.assertEqual(hooks.hook_context(self.provider, self.payload(event="UserPromptSubmit")), {})
 
     def test_no_grant_and_a_lapsed_grant_show_nothing(self) -> None:
-        self.make_member()
-        self.assertEqual(hooks.hook_context(self.provider, self.payload(event="SessionStart")), {})
-        # Set for a conductor that no longer holds the role.
-        self.make_member(grant=self.grant(conductor_id="mb_dddd4444"))
+        cases = (
+            ("no grant", {}),
+            ("set for another conductor", {"grant": self.grant(conductor_id="mb_dddd4444", active=False)}),
+            ("lapsed after its conductor came back", {"grant": self.grant(lapsed_at=self.clock, active=False)}),
+            ("snapshot from a dead monitor", {"grant": self.grant(),
+                                              "snapshot_age": member_module.GRANT_FRESH_SECONDS + 1}),
+        )
+        for label, overrides in cases:
+            with self.subTest(label=label):
+                self.make_member(**overrides)
+                self.assertEqual(hooks.hook_context(self.provider, self.payload(event="SessionStart")), {})
+
+    def test_member_json_alone_grants_nothing(self) -> None:
+        # What an older monitor leaves: a grant in member.json, none in its snapshot.
+        member = self.make_member(grant=self.grant())
+        atomic_write_json(runtime_dir() / f"{member['member_id']}.members.json",
+                          {"fetched_at": now(), "conductor_id": CONDUCTOR["id"], "members": []})
+        self.assertIsNone(member_module.active_grant(member))
         self.assertEqual(hooks.hook_context(self.provider, self.payload(event="SessionStart")), {})
 
     def test_codex_gets_a_pointer_within_its_context_cap(self) -> None:
@@ -1393,10 +1422,19 @@ class StandingGrantHookTest(HooksTestCase):
         context = hooks.hook_context("codex", self.payload(event="SessionStart"))["hookSpecificOutput"][
             "additionalContext"
         ]
-        self.assertIn("v3) is active. Read it with", context)
-        self.assertIn(" grant before declining", context)
+        self.assertIn("v3) is active. Read it before blocking a conductor assign:", context)
+        self.assertTrue(context.rstrip().endswith(" grant"))
         self.assertNotIn("publish /qc", context)
         self.assertLessEqual(len(context), 500)
+
+    def test_codex_pointer_comes_before_mail_lines(self) -> None:
+        member = self.make_member(provider="codex", instance_key=instance_key("codex", self.cwd), grant=self.grant())
+        self.add_message(str(member["member_id"]), "m_" + "a" * 16, act="assign", task="t_x")
+        context = hooks.hook_context("codex", self.payload(event="SessionStart"))["hookSpecificOutput"][
+            "additionalContext"
+        ]
+        self.assertTrue(context.startswith("Operator standing grant"))
+        self.assertIn("message(s) waiting", context)
 
     def test_the_conductor_is_told_to_dispatch_and_never_relay(self) -> None:
         self.make_member(role="conductor", conductor_id=CONDUCTOR["id"], grant=self.grant())

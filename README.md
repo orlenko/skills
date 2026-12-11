@@ -410,10 +410,12 @@ agent-orchestra grant --json
 The grant is markdown: a list of action classes in scope (for example
 "publish /qc on assigned PRs", "post deep APRS review markers") and a list out
 of scope. The hub stores it with a version and `set_at`, and binds it to the
-conductor holding the seat at that moment. After any conductor handover it
-reads inactive until the human sets it again. Every monitor caches it in its
-`member.json`; `status --json` and `members --json` show its version, `set_at`,
-and `active`. The SessionStart hook shows the full text once per session.
+conductor holding the seat at that moment. Once that conductor loses the seat
+it lapses, even if the seat later returns, until the human sets it again.
+Every monitor caches it in its `member.json` and its roster snapshot;
+`status --json` and `members --json` show its version, `set_at`, and `active`.
+Hooks decide from the roster snapshot only, and only when the snapshot is under
+five minutes old, so a dead monitor or an unreachable hub reads as no grant. The SessionStart hook shows the full text once per session.
 Stop and wake nudges repeat it beside a conductor `assign`. Codex context and
 typed pane notices carry a one-line pointer to `grant` instead. A conductor
 `assign` inside the active grant is authorized by the human. Anything outside
