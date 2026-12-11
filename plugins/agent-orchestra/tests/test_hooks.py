@@ -1452,6 +1452,20 @@ class StandingGrantHookTest(HooksTestCase):
         self.assertIn(GRANT_TEXT, nudge)
         self.assertLess(nudge.index("Operator standing grant"), nudge.index("--- Agent Orchestra message 1/1"))
 
+    def test_the_grant_counts_against_the_nudge_budget(self) -> None:
+        big = "- " + "x" * 7990
+        member = self.make_member(grant=self.grant(text=big))
+        member_id = str(member["member_id"])
+        filler = "y" * 2000
+        self.patch("agent_orchestra.hooks._HOOK_MAX_BLOCK_BYTES", new=9000)
+        self.add_message(member_id, "m_" + "a" * 16, act="assign", task="t_a", need=filler, offset=1)
+        self.add_message(member_id, "m_" + "b" * 16, act="assign", task="t_b", need=filler, offset=2)
+        nudge = hooks._hook_message_nudge(member, self.provider, "") or ""
+        self.assertIn(big, nudge)
+        self.assertIn("--- Agent Orchestra message 1/2", nudge)
+        self.assertNotIn("--- Agent Orchestra message 2/2", nudge)
+        self.assertIn("also waiting: m_" + "b" * 16, nudge)
+
     def test_stop_nudge_leaves_the_grant_out_for_other_mail(self) -> None:
         cases = (
             ("conductor ask", "ask", dict(CONDUCTOR)),

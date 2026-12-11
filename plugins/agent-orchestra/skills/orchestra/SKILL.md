@@ -166,7 +166,9 @@ belong to several, one session each.
   Agents may run `hub grant --show`. It binds
   to the conductor that holds the seat when it is set. Once that conductor
   loses the seat (handover, leave, kick) it lapses, and stays lapsed even if
-  the seat comes back, until the human sets it again. Hooks trust only a copy
+  the seat comes back, until the human sets it again. It binds to the member
+  id, so a session that adopts the conductor's seat (`adopt --member-id`, an
+  aiq rollover) keeps it. Hooks trust only a copy
   from the monitor's last five minutes, so a dead monitor or an unreachable hub
   reads as no grant. Any member reads
   it with `grant --json` (read-only); `status --json` and `members --json` show

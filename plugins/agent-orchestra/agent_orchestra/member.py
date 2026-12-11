@@ -1887,7 +1887,10 @@ def status(member: dict[str, Any]) -> dict[str, Any]:
         "interactive": bool(shown.get("interactive")),
         "interactive_note": shown.get("interactive_note"),
         "interactive_at": shown.get("interactive_at"),
-        "grant": grant_summary(remote.get("grant") if remote is not None else member.get("grant")),
+        "grant": (grant_summary(remote.get("grant")) if remote is not None
+                  # Offline, report what the hooks would trust, not the cached flag.
+                  else {**(grant_summary(member.get("grant")) or {}), "active": active_grant(member) is not None}
+                  if grant_summary(member.get("grant")) else None),
         "conductor": conductor,
         "hub": {
             "reachable": remote is not None,
