@@ -74,7 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="command",
         required=True,
         metavar="{hub,join,invite,send,inbox,show,wait,finish,status,members,tasks,"
-        "events,message,conductor,kick,nick,rename,interactive,leave,close,monitor,podium,herdr-display}",
+        "events,message,conductor,kick,nick,rename,interactive,grant,leave,close,monitor,podium,herdr-display}",
     )
 
     hub = commands.add_parser("hub", help="Run and administer the hub on the always-on machine")
@@ -129,6 +129,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _hub_common(hub_interactive)
     _interactive_arguments(hub_interactive)
+
+    hub_grant = hub_commands.add_parser(
+        "grant",
+        help="Set, show, or clear the operator standing grant: the scope in which players run "
+             "conductor assigns without asking the human",
+    )
+    _hub_common(hub_grant)
+    grant_source = hub_grant.add_mutually_exclusive_group(required=True)
+    grant_source.add_argument("--file", metavar="PATH", help="Read the grant text (markdown) from PATH")
+    grant_source.add_argument("--stdin", action="store_true", help="Read the grant text from stdin")
+    grant_source.add_argument("--show", action="store_true", help="Print the current grant")
+    grant_source.add_argument("--clear", action="store_true", help="Remove the grant")
 
     hub_close = hub_commands.add_parser("close", help="Close the orchestra for every member")
     _hub_common(hub_close)
@@ -309,6 +321,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _common(interactive)
     _interactive_arguments(interactive)
+
+    grant = commands.add_parser(
+        "grant", help="Print the operator standing grant this member holds (read-only)"
+    )
+    _common(grant)
 
     leave = commands.add_parser("leave", help="Leave the orchestra")
     _common(leave)
@@ -691,10 +708,48 @@ def _run_hub(args: argparse.Namespace) -> int:
             ) from exc
         _print(result, args.as_json)
         return 0
+    if args.hub_command == "grant":
+        if args.show:
+            path, payload = "GET", None
+        elif args.clear:
+            path, payload = "POST", {"clear": True}
+        else:
+            if args.stdin:
+                text = sys.stdin.read()
+            else:
+                try:
+                    text = Path(args.file).expanduser().read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    raise OrchestraError(f"Cannot read the grant file {args.file}: {exc}") from exc
+            path, payload = "POST", {"text": text}
+        try:
+            result = api_request(connection, path, "/v1/grant", payload)
+        except APIError as exc:
+            if exc.status != 404:
+                raise
+            raise OrchestraError(
+                "This hub predates standing grants (agent-orchestra 0.2.34). Restart it on 0.2.34 or later"
+            ) from exc
+        if args.as_json:
+            _print(result, True)
+        else:
+            _print_grant(result.get("grant"), cleared=result.get("cleared"))
+        return 0
     if args.hub_command == "close":
         _print(api_request(connection, "POST", "/v1/close", {}), args.as_json)
         return 0
     raise OrchestraError(f"Unsupported hub command: {args.hub_command}")
+
+
+def _print_grant(grant: Any, *, cleared: Any = None) -> None:
+    if not isinstance(grant, dict):
+        print("Standing grant cleared." if cleared else "No standing grant is set.")
+        return
+    state = "active" if grant.get("active") else "inactive: the conductor changed since it was set"
+    print(f"Standing grant v{grant.get('version')}, set {_human(grant.get('set_at'))}, "
+          f"bound to conductor {grant.get('conductor_name')} ({grant.get('conductor_id')}), {state}")
+    print()
+    print(grant.get("text") or "")
 
 
 def _select_tasks(result: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
@@ -965,6 +1020,10 @@ def run(args: argparse.Namespace) -> int:
                     note = row.get("interactive_note")
                     parts.append(f"interactive ({note})" if note else "interactive")
                 print("  ".join(str(part) for part in parts))
+            grant = result.get("grant")
+            if isinstance(grant, dict):
+                state = "active" if grant.get("active") else "inactive"
+                print(f"standing grant v{grant.get('version')}, set {_human(grant.get('set_at'))}, {state}")
         return 0
     if args.command == "quiet":
         _print(member_api.type_into(
@@ -1012,6 +1071,18 @@ def run(args: argparse.Namespace) -> int:
             member_api.set_interactive(member, args.target, bool(args.on), note=args.note),
             args.as_json,
         )
+        return 0
+    if args.command == "grant":
+        result = member_api.read_grant(member)
+        if args.as_json:
+            _print(result, True)
+        else:
+            if result.get("hub_error"):
+                print(f"Hub unreachable ({result['hub_error']}); showing the monitor's last copy.")
+            grant = result.get("grant")
+            if isinstance(grant, dict):
+                grant = {**grant, "active": result.get("active")}
+            _print_grant(grant)
         return 0
     if args.command == "leave":
         _print(member_api.leave(member), args.as_json)

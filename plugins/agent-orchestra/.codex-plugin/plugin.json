@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestra",
-  "version": "0.2.33+codex.20261205012500",
+  "version": "0.2.34+codex.20261211230000",
   "description": "Durable many-agent messaging with a hub, a conductor, and players across machines.",
   "author": {
     "name": "Vlad Orlenko",

@@ -1350,5 +1350,93 @@ class SeatRecoveryTest(HooksTestCase):
                     self.assertNotIn(member_module.NON_INTERACTIVE_REMINDER, nudge or "")
 
 
+
+GRANT_TEXT = "In scope:\n- publish /qc on assigned PRs\n- post deep APRS review markers\n\nOut of scope:\n- merges"
+
+
+class StandingGrantHookTest(HooksTestCase):
+    def grant(self, **overrides: Any) -> dict[str, Any]:
+        value: dict[str, Any] = {
+            "text": GRANT_TEXT,
+            "version": 3,
+            "set_at": self.clock - 60,
+            "conductor_id": CONDUCTOR["id"],
+            "conductor_name": CONDUCTOR["name"],
+            "active": True,
+        }
+        value.update(overrides)
+        return value
+
+    def test_session_start_shows_the_grant_without_any_mail(self) -> None:
+        self.make_member(grant=self.grant())
+        result = hooks.hook_context(self.provider, self.payload(event="SessionStart"))
+        context = result["hookSpecificOutput"]["additionalContext"]
+        stamp = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(self.clock - 60))
+        self.assertIn(f"Operator standing grant (set by the human on the hub host at {stamp}, v3)", context)
+        self.assertIn(GRANT_TEXT, context)
+        self.assertIn(f"An ACT assign from the conductor maestro ({CONDUCTOR['id']})", context)
+        self.assertIn("Outside it, ACT block to the conductor.", context)
+
+    def test_prompts_do_not_repeat_the_grant(self) -> None:
+        self.make_member(grant=self.grant())
+        self.assertEqual(hooks.hook_context(self.provider, self.payload(event="UserPromptSubmit")), {})
+
+    def test_no_grant_and_a_lapsed_grant_show_nothing(self) -> None:
+        self.make_member()
+        self.assertEqual(hooks.hook_context(self.provider, self.payload(event="SessionStart")), {})
+        # Set for a conductor that no longer holds the role.
+        self.make_member(grant=self.grant(conductor_id="mb_dddd4444"))
+        self.assertEqual(hooks.hook_context(self.provider, self.payload(event="SessionStart")), {})
+
+    def test_codex_gets_a_pointer_within_its_context_cap(self) -> None:
+        self.make_member(provider="codex", instance_key=instance_key("codex", self.cwd), grant=self.grant())
+        context = hooks.hook_context("codex", self.payload(event="SessionStart"))["hookSpecificOutput"][
+            "additionalContext"
+        ]
+        self.assertIn("v3) is active. Read it with", context)
+        self.assertIn(" grant before declining", context)
+        self.assertNotIn("publish /qc", context)
+        self.assertLessEqual(len(context), 500)
+
+    def test_the_conductor_is_told_to_dispatch_and_never_relay(self) -> None:
+        self.make_member(role="conductor", conductor_id=CONDUCTOR["id"], grant=self.grant())
+        context = hooks.hook_context(self.provider, self.payload(event="SessionStart"))[
+            "hookSpecificOutput"
+        ]["additionalContext"]
+        self.assertIn(GRANT_TEXT, context)
+        self.assertIn("Never relay an authorization into a player's pane.", context)
+
+    def test_stop_nudge_shows_the_grant_beside_a_conductor_assign(self) -> None:
+        member = self.make_member(grant=self.grant())
+        member_id = str(member["member_id"])
+        self.add_message(member_id, "m_" + "a" * 16, act="assign", task="t_qc_3696", need="done")
+        nudge = hooks._hook_message_nudge(member, self.provider, " while you were working") or ""
+        self.assertIn(GRANT_TEXT, nudge)
+        self.assertLess(nudge.index("Operator standing grant"), nudge.index("--- Agent Orchestra message 1/1"))
+
+    def test_stop_nudge_leaves_the_grant_out_for_other_mail(self) -> None:
+        cases = (
+            ("conductor ask", "ask", dict(CONDUCTOR)),
+            ("player assign", "assign", {"id": "mb_eeee5555", "name": "aiq", "role": "player"}),
+        )
+        for index, (label, act, sender) in enumerate(cases, start=1):
+            with self.subTest(label=label):
+                member_id = f"mb_grant{index:04d}"
+                member = self.make_member(member_id=member_id, grant=self.grant())
+                row = self.add_message(member_id, f"m_{index:016x}", act=act, need="status")
+                row["from"] = sender
+                atomic_write_json(bucket_dir(member_id, "pending") / f"{row['id']}.json", row)
+                nudge = hooks._hook_message_nudge(member, self.provider, "") or ""
+                self.assertIn("--- Agent Orchestra message", nudge)
+                self.assertNotIn("Operator standing grant", nudge)
+
+    def test_wake_notices_point_at_the_grant(self) -> None:
+        member = self.make_member(grant=self.grant())
+        pointer = member_module.grant_pointer(member)
+        self.assertIn("Operator standing grant", pointer)
+        self.assertIn("agent-orchestra grant", pointer)
+        self.assertEqual(member_module.grant_pointer(self.make_member()), "")
+
+
 if __name__ == "__main__":
     unittest.main()

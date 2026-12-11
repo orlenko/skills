@@ -73,6 +73,9 @@ LIVENESS_PROBE_SECONDS = 1.0
 MAX_NAME_CHARACTERS = 80
 MAX_NICKS = 8
 MAX_INTERACTIVE_NOTE_CHARACTERS = 200
+# The operator standing grant: markdown the human writes once on the hub host.
+# Every member's hooks repeat it, so it stays well under a hook's context budget.
+MAX_GRANT_CHARACTERS = 8000
 
 SYSTEM_SENDER = "sys"
 
@@ -198,6 +201,23 @@ def _sanitize_note(value: Any) -> str | None:
     kept = "".join(char for char in value if char.isprintable() or char.isspace())
     collapsed = " ".join(kept.split())
     return collapsed[:MAX_INTERACTIVE_NOTE_CHARACTERS].strip() or None
+
+
+def _sanitize_grant(value: Any) -> str:
+    """Grant text keeps its lines and drops every other control character, so
+    it cannot carry terminal escapes into the hook output that repeats it."""
+    if not isinstance(value, str):
+        raise APIError(400, "Grant text must be a string")
+    lines = value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    kept = "\n".join(
+        "".join(char for char in line if char.isprintable() or char == "\t").rstrip()
+        for line in lines
+    ).strip()
+    if not kept:
+        raise APIError(400, "Grant text is empty")
+    if len(kept) > MAX_GRANT_CHARACTERS:
+        raise APIError(400, f"Grant text is longer than {MAX_GRANT_CHARACTERS} characters")
+    return kept
 
 
 def _label(row: dict[str, Any]) -> str:
@@ -546,6 +566,7 @@ class HubStore:
                 "conductor_id": self._conductor_id(),
                 "self": public_member(current) if current else None,
                 "members": self._public_members(),
+                "grant": self._grant_view(),
                 "queued_for_me": queued,
                 "sent": sent,
             }
@@ -555,6 +576,7 @@ class HubStore:
             return {
                 "conductor_id": self._conductor_id(),
                 "members": self._public_members(),
+                "grant": self._grant_view(),
             }
 
     def _public_members(self) -> list[dict[str, Any]]:
@@ -1374,6 +1396,72 @@ class HubStore:
                 "interactive_at": moment,
             }
 
+    # ---- operator standing grant -------------------------------------------
+
+    def _grant_view(self) -> dict[str, Any] | None:
+        """The grant as members see it. It binds to the conductor the human
+        set it for: after any handover it reads inactive until set again."""
+        grant = self._get("grant")
+        if not isinstance(grant, dict) or not grant.get("text"):
+            return None
+        conductor_id = self._conductor_id()
+        return {
+            "text": grant["text"],
+            "version": grant.get("version"),
+            "set_at": grant.get("set_at"),
+            "conductor_id": grant.get("conductor_id"),
+            "conductor_name": grant.get("conductor_name"),
+            "active": bool(conductor_id) and grant.get("conductor_id") == conductor_id,
+        }
+
+    def grant(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "grant": self._grant_view(),
+                "version": int(self._get("grant_version", 0) or 0),
+            }
+
+    def set_grant(self, principal: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+        """Set or clear the operator standing grant. Only the admin token,
+        which never leaves the hub host, may: a member token is refused even
+        when it belongs to the conductor, so no session can widen its own scope."""
+        if principal.get("kind") != "admin":
+            raise APIError(403, "Only the hub admin on the hub host may set the standing grant")
+        with self.changed:
+            self._live()
+            version = int(self._get("grant_version", 0) or 0)
+            if payload.get("clear") is True:
+                if self._get("grant") is None:
+                    return {"grant": None, "version": version, "cleared": False}
+                version += 1
+                self._set("grant", None)
+                self._set("grant_version", version)
+                # Grant text stays out of sys events, as interactive notes do;
+                # the event only wakes every monitor to fetch the new state.
+                self._emit(f"grant v{version} cleared", None)
+                self.db.commit()
+                self.changed.notify_all()
+                return {"grant": None, "version": version, "cleared": True}
+            text = _sanitize_grant(payload.get("text"))
+            conductor_id = self._conductor_id()
+            if not conductor_id:
+                raise APIError(409, "No conductor: a standing grant binds to the current conductor, so set one first")
+            conductor = self._member(conductor_id) or {}
+            version += 1
+            moment = now()
+            self._set("grant", {
+                "text": text,
+                "version": version,
+                "set_at": moment,
+                "conductor_id": conductor_id,
+                "conductor_name": conductor.get("name"),
+            })
+            self._set("grant_version", version)
+            self._emit(f"grant v{version} set for conductor {conductor_id} {conductor.get('name')}", None)
+            self.db.commit()
+            self.changed.notify_all()
+            return {"grant": self._grant_view(), "version": version, "cleared": False}
+
     def close(self, principal: dict[str, Any]) -> dict[str, Any]:
         with self.changed:
             self._require_command(principal)
@@ -1656,6 +1744,12 @@ class OrchestraHandler(BaseHTTPRequestHandler):
                 self._respond(200, store.set_interactive(
                     principal, str(body.get("member", "")), body.get("interactive"), body.get("note"),
                 ))
+                return
+            if self.command == "GET" and parsed.path == "/v1/grant":
+                self._respond(200, store.grant())
+                return
+            if self.command == "POST" and parsed.path == "/v1/grant":
+                self._respond(200, store.set_grant(principal, self._read_body()))
                 return
             if self.command == "POST" and parsed.path == "/v1/close":
                 self._read_body()
