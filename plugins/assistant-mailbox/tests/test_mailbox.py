@@ -706,8 +706,9 @@ class ProcessTests(Base):
     """Real processes named claude and codex, through the launcher."""
 
     def agent(self, kind, script, *args, **env):
-        folder = self.temp / f"{kind}-bin"
-        folder.mkdir(exist_ok=True)
+        # A folder each: rewriting a script that another process is starting from
+        # hands that process an empty file.
+        folder = Path(tempfile.mkdtemp(dir=self.temp))
         path = folder / kind
         path.write_text(f"#!/bin/sh\n{script}\n")
         path.chmod(0o755)
