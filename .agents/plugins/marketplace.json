@@ -29,6 +29,18 @@
       "category": "Productivity"
     },
     {
+      "name": "assistant-mailbox",
+      "source": {
+        "source": "local",
+        "path": "./plugins/assistant-mailbox"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
       "name": "agent-nudge",
       "source": {
         "source": "local",

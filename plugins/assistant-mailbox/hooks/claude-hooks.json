@@ -1,0 +1,100 @@
+{
+  "description": "Tell the assistant session about mailbox items, and reawaken it when idle.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/assistant-mailbox",
+            "args": [
+              "hook",
+              "context",
+              "--provider",
+              "claude",
+              "--event",
+              "SessionStart"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/assistant-mailbox",
+            "args": [
+              "hook",
+              "context",
+              "--provider",
+              "claude",
+              "--event",
+              "UserPromptSubmit"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/assistant-mailbox",
+            "args": [
+              "hook",
+              "stop",
+              "--provider",
+              "claude",
+              "--event",
+              "Stop"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/assistant-mailbox",
+            "args": [
+              "hook",
+              "wait",
+              "--provider",
+              "claude",
+              "--event",
+              "Stop"
+            ],
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/assistant-mailbox",
+            "args": [
+              "hook",
+              "wait",
+              "--provider",
+              "claude",
+              "--event",
+              "StopFailure"
+            ],
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ]
+  }
+}

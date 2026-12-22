@@ -33,6 +33,19 @@
       "tags": ["agents", "orchestra", "coordination"]
     },
     {
+      "name": "assistant-mailbox",
+      "displayName": "Assistant Mailbox",
+      "source": "./plugins/assistant-mailbox",
+      "description": "Leave to-dos, reminders and message drafts for one assistant session, from any agent on any of your machines.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Vlad Orlenko",
+        "url": "https://github.com/orlenko"
+      },
+      "category": "productivity",
+      "tags": ["agents", "assistant", "mailbox", "reminders"]
+    },
+    {
       "name": "agent-nudge",
       "displayName": "Agent Nudge",
       "source": "./plugins/agent-nudge",

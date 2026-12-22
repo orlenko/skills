@@ -1,0 +1,25 @@
+{
+  "assistant-mailbox": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/assistant-mailbox hook context --provider agy --event SessionStart",
+        "timeout": 15
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/assistant-mailbox hook context --provider agy --event PreInvocation",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./bin/assistant-mailbox hook stop --provider agy --event Stop",
+        "timeout": 15
+      }
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+#!/bin/sh
+# Hooks start this on every prompt and stop of every session on the machine, and
+# only the assistant's directory has any use for them. Settle that here, before
+# starting Python. agy runs hooks in the plugin's directory, so for agy the
+# payload decides instead.
+if [ "$1" = hook ]; then
+  home=$HOME
+  [ "$4" = agy ] && eval "home=~$(id -un)"  # aiq can give agy a home of its own
+  root=${ASSISTANT_MAILBOX_HOME:-$home/.local/state/assistant-mailbox}
+  here=no
+  if [ -f "$root/assistant-dir" ]; then
+    IFS= read -r dir < "$root/assistant-dir"
+    case "$4" in
+      agy) here=yes ;;
+      claude) case "${CLAUDE_PROJECT_DIR:-$PWD}/" in "$dir"/*) here=yes ;; esac ;;
+    esac
+    case "$(pwd -P)/" in "$dir"/*) here=yes ;; esac
+  fi
+  if [ "$here" = no ]; then
+    cat >/dev/null
+    [ "$2" = wait ] || echo '{}'
+    exit 0
+  fi
+fi
+# A version-manager shim (pyenv, asdf) first on PATH can spend seconds choosing an
+# interpreter, so take the first real python3. macOS /usr/bin/python3 is too old,
+# and without the developer tools it opens an install dialog.
+case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac
+python=${ASSISTANT_MAILBOX_PYTHON:-}
+if [ -z "$python" ]; then
+  set -f
+  IFS=:
+  for dir in $PATH; do
+    case $dir in '' | */shims | */shims/) continue ;; esac
+    if [ "$dir" = /usr/bin ] && [ -d /System/Library/CoreServices ]; then
+      continue
+    fi
+    if [ -x "$dir/python3" ] && [ ! -d "$dir/python3" ]; then
+      python=$dir/python3
+      break
+    fi
+  done
+  unset IFS
+  set +f
+fi
+exec "${python:-python3}" "$bin/assistant-mailbox.py" "$@"

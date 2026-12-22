@@ -37,6 +37,12 @@ jobs:
           python -m json.tool plugins/agent-orchestra/hooks/claude-hooks.json >/dev/null
           python -m json.tool plugins/agent-nudge/.codex-plugin/plugin.json >/dev/null
           python -m json.tool plugins/agent-nudge/.claude-plugin/plugin.json >/dev/null
+          python -m json.tool plugins/assistant-mailbox/.codex-plugin/plugin.json >/dev/null
+          python -m json.tool plugins/assistant-mailbox/.claude-plugin/plugin.json >/dev/null
+          python -m json.tool plugins/assistant-mailbox/.antigravity-plugin/plugin.json >/dev/null
+          python -m json.tool plugins/assistant-mailbox/hooks/codex-hooks.json >/dev/null
+          python -m json.tool plugins/assistant-mailbox/hooks/claude-hooks.json >/dev/null
+          python -m json.tool plugins/assistant-mailbox/hooks.json >/dev/null
           python -m json.tool plugins/agent-observer/.codex-plugin/plugin.json >/dev/null
           python -m json.tool plugins/agent-observer/.claude-plugin/plugin.json >/dev/null
           python -m json.tool plugins/design-skeptic/.codex-plugin/plugin.json >/dev/null
@@ -59,3 +65,6 @@ jobs:
       - name: Test agent-nudge
         if: ${{ !cancelled() }}
         run: python -W error::ResourceWarning -m unittest discover -s plugins/agent-nudge/tests -v
+      - name: Test assistant-mailbox
+        if: ${{ !cancelled() }}
+        run: python -W error::ResourceWarning -m unittest discover -s plugins/assistant-mailbox/tests -v
