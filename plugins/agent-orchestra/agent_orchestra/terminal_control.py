@@ -191,11 +191,12 @@ def _reads_tty(pid: int, tty: int, deadline: float | None = None) -> bool:
 
     A working process opens and closes files all the time, so a descriptor can go
     between the listing and its query. A terminal that a process holds does not:
-    what went was closed, or moved to another number. A second listing finds a
-    moved one, so nothing has to wait for a busy process to hold still.
+    what went was closed, or moved to another number, where a later listing finds
+    it. So nothing waits for a busy process to hold still, and only a process
+    that moves its one terminal descriptor through every listing is missed.
     """
     deadline = deadline if deadline is not None else time.monotonic() + 2
-    for _ in range(2):
+    for _ in range(10):
         reads, complete = _scan_descriptors(pid, tty, deadline)
         if reads or complete:
             return reads

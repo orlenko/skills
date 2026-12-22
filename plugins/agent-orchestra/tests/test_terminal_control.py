@@ -1519,7 +1519,7 @@ class NativeAbiTests(unittest.TestCase):
                     child.kill()
         """)
 
-    def test_a_vanished_descriptor_asks_for_one_more_listing(self):
+    def test_a_vanished_descriptor_asks_for_another_listing(self):
         gone, seen, reads = (False, False), (False, True), (True, True)
         for passes, expected, count in (
             ([seen], False, 1),
@@ -1527,7 +1527,8 @@ class NativeAbiTests(unittest.TestCase):
             ([(True, False)], True, 1),
             ([gone, seen], False, 2),
             ([gone, reads], True, 2),  # it had moved to another number
-            ([gone, gone], False, 2),
+            ([gone] * 9 + [reads], True, 10),
+            ([gone] * 10, False, 10),
         ):
             with (
                 self.subTest(passes=passes),
@@ -1540,6 +1541,28 @@ class NativeAbiTests(unittest.TestCase):
             with self.assertRaises(keys.KeysError):
                 native._reads_tty(300, 7)
         self.assertEqual(scan.call_count, 1)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS descriptor queries")
+    def test_only_a_closed_descriptor_is_skipped(self):
+        import errno
+        from types import SimpleNamespace
+
+        def listing(_pid, flavor, _arg, buffer, _size):
+            buffer[:16] = struct.pack("iIiI", 5, 1, 6, 1)
+            return 16
+
+        for code, refuses in ((errno.EBADF, False), (errno.EPERM, True), (errno.ENOENT, True), (errno.ESRCH, True)):
+            def query(_pid, _fd, _flavor, _buffer, _size, code=code):
+                native.ctypes.set_errno(code)
+                return 0
+
+            library = SimpleNamespace(proc_pidinfo=listing, proc_pidfdinfo=query)
+            with self.subTest(code=code), mock.patch.object(native.core, "_libc", return_value=library), mock.patch.object(native.os, "stat", return_value=SimpleNamespace(st_rdev=1)):
+                if refuses:
+                    with self.assertRaises(keys.KeysError):
+                        native._scan_descriptors(300, 7, time.monotonic() + 2)
+                else:
+                    self.assertEqual(native._scan_descriptors(300, 7, time.monotonic() + 2), (False, False))
 
     def test_a_busy_process_that_holds_a_terminal_is_found_every_time(self):
         self._isolated_group_probe("""
