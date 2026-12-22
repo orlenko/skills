@@ -29,6 +29,7 @@ from . import core, keys
 MAX_BYTES = 1024 * 1024
 MAX_CELLS = 65536
 OP_SECONDS = 12
+_DESCRIPTOR_PASSES = 40
 CSI = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
 ADDRESS = re.compile(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]*\Z")
 _AIQ_TERMINAL = re.compile(r"herdr:[0-9a-f]{32}-[0-9a-f]{32}\Z")
@@ -185,13 +186,33 @@ def _group_members(group: int, deadline: float) -> list[tuple[int, Process]]:
     return members
 
 
+class _DescriptorsChanged(keys.KeysError):
+    """A listed descriptor was gone when its metadata was read."""
+
+
 def _reads_tty(pid: int, tty: int, deadline: float | None = None) -> bool:
+    """Whether a live process holds the terminal open for reading.
+
+    A working process opens and closes files all the time, so a descriptor can
+    go between the listing and its query. That says nothing about the terminal:
+    take a fresh listing. A process that never holds still is refused.
+    """
+    deadline = deadline if deadline is not None else time.monotonic() + 2
+    for _ in range(_DESCRIPTOR_PASSES - 1):
+        try:
+            return _scan_descriptors(pid, tty, deadline)
+        except _DescriptorsChanged:
+            _time_check(deadline)
+            time.sleep(0.005)
+    return _scan_descriptors(pid, tty, deadline)
+
+
+def _scan_descriptors(pid: int, tty: int, deadline: float) -> bool:
     """Bounded descriptor/access metadata, including /dev/tty opened after fd0.
 
     Never resolve descriptor paths or open/read another process's file contents.
     Linux fdinfo contains numeric kernel metadata, not the underlying file.
     """
-    deadline = deadline if deadline is not None else time.monotonic() + 2
     devices = (tty, os.stat("/dev/tty").st_rdev)
     if sys.platform == "darwin":
         # SDK proc_info.h: 8-byte proc_fdinfo, 176-byte vnode_fdinfo;
@@ -206,7 +227,7 @@ def _reads_tty(pid: int, tty: int, deadline: float | None = None) -> bool:
                 continue
             buffer = ctypes.create_string_buffer(176)
             if core._libc().proc_pidfdinfo(pid, fd, 1, buffer, 176) != 176:
-                raise keys.KeysError("vnode metadata changed or unavailable")
+                raise _DescriptorsChanged("vnode metadata changed or unavailable")
             flags = struct.unpack_from("I", buffer.raw, 0)[0]
             mode = struct.unpack_from("H", buffer.raw, 28)[0]
             device = struct.unpack_from("I", buffer.raw, 140)[0]
@@ -236,7 +257,9 @@ def _reads_tty(pid: int, tty: int, deadline: float | None = None) -> bool:
                 ):
                     return True
             except FileNotFoundError as exc:
-                raise keys.KeysError("descriptor changed during verification") from exc
+                raise _DescriptorsChanged(
+                    "descriptor changed during verification"
+                ) from exc
     return False
 
 

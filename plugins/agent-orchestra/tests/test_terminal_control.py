@@ -1474,6 +1474,38 @@ class NativeAbiTests(unittest.TestCase):
             left.close()
             right.close()
 
+    def test_a_process_busy_with_files_is_not_refused(self):
+        self._isolated_group_probe("""
+            info = native.process(os.getpid())
+            busy = (
+                "import os\\nprint(1, flush=True)\\nwhile True:\\n"
+                " opened = [os.open(os.devnull, 0) for _ in range(20)]\\n"
+                " [os.close(fd) for fd in opened]"
+            )
+            with subprocess.Popen([sys.executable, "-I", "-S", "-c", busy], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                try:
+                    child.stdout.readline()
+                    for _ in range(50):
+                        assert not native._reads_tty(child.pid, info.tty)
+                finally:
+                    child.kill()
+        """)
+
+    def test_only_a_changed_descriptor_listing_is_read_again(self):
+        changed = native._DescriptorsChanged("gone")
+        with mock.patch.object(native, "_scan_descriptors", side_effect=[changed, changed, True]) as scan:
+            self.assertTrue(native._reads_tty(300, 7))
+        self.assertEqual(scan.call_count, 3)
+        with mock.patch.object(native, "_scan_descriptors", side_effect=changed) as scan:
+            with self.assertRaises(keys.KeysError):
+                native._reads_tty(300, 7)
+        self.assertEqual(scan.call_count, native._DESCRIPTOR_PASSES)
+        refused = keys.KeysError("descriptor metadata unavailable or exceeds bound")
+        with mock.patch.object(native, "_scan_descriptors", side_effect=refused) as scan:
+            with self.assertRaises(keys.KeysError):
+                native._reads_tty(300, 7)
+        self.assertEqual(scan.call_count, 1)
+
     def test_foreground_group_enumeration_and_pipe_stdin_metadata(self):
         self._isolated_group_probe("""
             assert os.getpgrp() == os.getpid()

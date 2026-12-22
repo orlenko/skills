@@ -1507,6 +1507,36 @@ class HubServerTests(TempHomeTests):
         thread.join(timeout=15)
         self.assertFalse(thread.is_alive())
 
+    def test_the_member_that_closes_need_not_call_again(self):
+        created = self._create()
+        self._patch_hub("CLOSE_CHECK_INTERVAL_SECONDS", 0.1)
+        self._patch_hub("CLOSE_GRACE_SECONDS", 600.0)
+        thread = self._serve_in_process(created)
+        admin = admin_connection(created["orchestra_id"])
+        _conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
+        minted = api_request(admin, "POST", "/v1/invite", {"role": "player", "parent": None})
+        _player, player_conn = self._join(minted["invite"], "Player")
+
+        api_request(conductor_conn, "POST", "/v1/close")
+        time.sleep(0.5)
+        self.assertTrue(thread.is_alive())  # the player has not been told yet
+        with self.assertRaises(APIError) as gone:
+            api_request(player_conn, "GET", "/v1/status", timeout=5)
+        self.assertEqual(gone.exception.status, 410)
+
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive())
+
+    def test_a_lone_conductor_gets_the_close_reply_before_the_hub_exits(self):
+        created = self._create()
+        self._patch_hub("CLOSE_CHECK_INTERVAL_SECONDS", 0.05)
+        self._patch_hub("CLOSE_GRACE_SECONDS", 600.0)
+        thread = self._serve_in_process(created)
+        _conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
+        self.assertTrue(api_request(conductor_conn, "POST", "/v1/close")["ok"])
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive())
+
     def test_a_bare_tcp_connection_never_stalls_the_accept_loop(self):
         created = self._create()
         admin = admin_connection(created["orchestra_id"])
