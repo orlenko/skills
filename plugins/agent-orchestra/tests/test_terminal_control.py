@@ -1519,20 +1519,46 @@ class NativeAbiTests(unittest.TestCase):
                     child.kill()
         """)
 
-    def test_only_a_changed_descriptor_listing_is_read_again(self):
-        changed = native._DescriptorsChanged("gone")
-        with mock.patch.object(native, "_scan_descriptors", side_effect=[changed, changed, True]) as scan:
-            self.assertTrue(native._reads_tty(300, 7))
-        self.assertEqual(scan.call_count, 3)
-        with mock.patch.object(native, "_scan_descriptors", side_effect=changed) as scan:
-            with self.assertRaises(keys.KeysError):
-                native._reads_tty(300, 7)
-        self.assertEqual(scan.call_count, native._DESCRIPTOR_PASSES)
+    def test_a_vanished_descriptor_asks_for_one_more_listing(self):
+        gone, seen, reads = (False, False), (False, True), (True, True)
+        for passes, expected, count in (
+            ([seen], False, 1),
+            ([reads], True, 1),
+            ([(True, False)], True, 1),
+            ([gone, seen], False, 2),
+            ([gone, reads], True, 2),  # it had moved to another number
+            ([gone, gone], False, 2),
+        ):
+            with (
+                self.subTest(passes=passes),
+                mock.patch.object(native, "_scan_descriptors", side_effect=passes) as scan,
+            ):
+                self.assertEqual(native._reads_tty(300, 7), expected)
+                self.assertEqual(scan.call_count, count)
         refused = keys.KeysError("descriptor metadata unavailable or exceeds bound")
         with mock.patch.object(native, "_scan_descriptors", side_effect=refused) as scan:
             with self.assertRaises(keys.KeysError):
                 native._reads_tty(300, 7)
         self.assertEqual(scan.call_count, 1)
+
+    def test_a_busy_process_that_holds_a_terminal_is_found_every_time(self):
+        self._isolated_group_probe("""
+            import pty
+            leader, follower = pty.openpty()
+            tty = os.fstat(follower).st_rdev
+            busy = (
+                "import os\\nprint(1, flush=True)\\nwhile True:\\n"
+                " opened = [os.open(os.devnull, 0) for _ in range(20)]\\n"
+                " [os.close(fd) for fd in opened]"
+            )
+            with subprocess.Popen([sys.executable, "-I", "-S", "-c", busy], stdin=follower, stdout=subprocess.PIPE) as child:
+                try:
+                    child.stdout.readline()
+                    for _ in range(50):
+                        assert native._reads_tty(child.pid, tty)
+                finally:
+                    child.kill()
+        """)
 
     def test_foreground_group_enumeration_and_pipe_stdin_metadata(self):
         self._isolated_group_probe("""

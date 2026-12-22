@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import copy
+import errno
 import json
 import os
 import re
@@ -29,7 +30,6 @@ from . import core, keys
 MAX_BYTES = 1024 * 1024
 MAX_CELLS = 65536
 OP_SECONDS = 12
-_DESCRIPTOR_PASSES = 40
 CSI = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
 ADDRESS = re.compile(r"t[1-9][0-9bcdfghjkmnpqrstvwxyz]*\Z")
 _AIQ_TERMINAL = re.compile(r"herdr:[0-9a-f]{32}-[0-9a-f]{32}\Z")
@@ -186,33 +186,31 @@ def _group_members(group: int, deadline: float) -> list[tuple[int, Process]]:
     return members
 
 
-class _DescriptorsChanged(keys.KeysError):
-    """A listed descriptor was gone when its metadata was read."""
-
-
 def _reads_tty(pid: int, tty: int, deadline: float | None = None) -> bool:
     """Whether a live process holds the terminal open for reading.
 
-    A working process opens and closes files all the time, so a descriptor can
-    go between the listing and its query. That says nothing about the terminal:
-    take a fresh listing. A process that never holds still is refused.
+    A working process opens and closes files all the time, so a descriptor can go
+    between the listing and its query. A terminal that a process holds does not:
+    what went was closed, or moved to another number. A second listing finds a
+    moved one, so nothing has to wait for a busy process to hold still.
     """
     deadline = deadline if deadline is not None else time.monotonic() + 2
-    for _ in range(_DESCRIPTOR_PASSES - 1):
-        try:
-            return _scan_descriptors(pid, tty, deadline)
-        except _DescriptorsChanged:
-            _time_check(deadline)
-            time.sleep(0.005)
-    return _scan_descriptors(pid, tty, deadline)
+    for _ in range(2):
+        reads, complete = _scan_descriptors(pid, tty, deadline)
+        if reads or complete:
+            return reads
+    return False
 
 
-def _scan_descriptors(pid: int, tty: int, deadline: float) -> bool:
+def _scan_descriptors(pid: int, tty: int, deadline: float) -> tuple[bool, bool]:
     """Bounded descriptor/access metadata, including /dev/tty opened after fd0.
 
     Never resolve descriptor paths or open/read another process's file contents.
     Linux fdinfo contains numeric kernel metadata, not the underlying file.
+    Returns whether the terminal is read, and whether every listed descriptor
+    was still there. A query that fails for any other reason refuses.
     """
+    complete = True
     devices = (tty, os.stat("/dev/tty").st_rdev)
     if sys.platform == "darwin":
         # SDK proc_info.h: 8-byte proc_fdinfo, 176-byte vnode_fdinfo;
@@ -227,13 +225,16 @@ def _scan_descriptors(pid: int, tty: int, deadline: float) -> bool:
                 continue
             buffer = ctypes.create_string_buffer(176)
             if core._libc().proc_pidfdinfo(pid, fd, 1, buffer, 176) != 176:
-                raise _DescriptorsChanged("vnode metadata changed or unavailable")
+                if ctypes.get_errno() != errno.EBADF:
+                    raise keys.KeysError("vnode metadata unavailable")
+                complete = False
+                continue
             flags = struct.unpack_from("I", buffer.raw, 0)[0]
             mode = struct.unpack_from("H", buffer.raw, 28)[0]
             device = struct.unpack_from("I", buffer.raw, 140)[0]
             if flags & 1 and stat.S_ISCHR(mode) and device in devices:
-                return True
-        return False
+                return True, complete
+        return False, complete
     with os.scandir(f"/proc/{pid}/fd") as entries:
         for count, entry in enumerate(entries, 1):
             _time_check(deadline)
@@ -255,12 +256,10 @@ def _scan_descriptors(pid: int, tty: int, deadline: float) -> bool:
                     os.O_RDONLY,
                     os.O_RDWR,
                 ):
-                    return True
-            except FileNotFoundError as exc:
-                raise _DescriptorsChanged(
-                    "descriptor changed during verification"
-                ) from exc
-    return False
+                    return True, complete
+            except FileNotFoundError:
+                complete = False
+    return False, complete
 
 
 def _exclusive_consumer(
