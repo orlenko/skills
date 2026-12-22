@@ -142,11 +142,11 @@ def exchange(base, request):
                     path.unlink()
                     receipt_path.unlink()
                 elif int(item["rev"]) > int(known.get(path.stem, 0)):
-                    items.append(item)
-            except (MailboxError, OSError, KeyError, TypeError, ValueError) as exc:
+                    items.append((float(item.get("updated_at") or 0), path.stem, item))
+            except (MailboxError, OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
                 answer["errors"].append(str(exc)[:200])
     size = 0
-    for item in sorted(items, key=lambda row: (float(row.get("updated_at") or 0), row["id"])):
+    for _, _, item in sorted(items, key=lambda row: row[:2]):
         size += len(json.dumps(item))
         if answer["items"] and size > BATCH_BYTES:
             answer["more"] = True

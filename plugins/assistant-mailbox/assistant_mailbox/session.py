@@ -227,17 +227,22 @@ def _message(keys, *, claimed: int = 0) -> str:
             f"with: {command('claim')} . {inbox.NOTICE}")
 
 
-def _announce(mine: dict) -> list[str]:
-    """Keys this holder has not heard, now marked as heard. Empty if it lost the role."""
+def _announce(mine: dict, *, everything: bool = False) -> str:
+    """What this holder has not heard, now marked as heard. "" if it lost the role."""
     with lock():
         current = holder()
         if not _same(current, mine) or current.get("session") != mine.get("session"):
-            return []
+            return ""
         waiting = attention()
-        fresh = [k for k in waiting if k not in current["announced"]]
-        if fresh:
-            _save({**current, "announced": sorted(waiting)})
-        return fresh
+        fresh = [k for k in waiting if everything or k not in current["announced"]]
+        # Whatever hook speaks to a new holder first also passes on what the last one
+        # had claimed. It need not be SessionStart: that has already run before attach.
+        claimed = 0
+        if everything or not current.get("briefed"):
+            claimed = sum(row["state"] == "claimed" for row in inbox.records())
+        if fresh or not current.get("briefed"):
+            _save({**current, "announced": sorted(waiting), "briefed": True})
+        return _message(fresh, claimed=claimed) if fresh or claimed else ""
 
 
 # Hooks
@@ -303,19 +308,12 @@ def hook_context(provider: str, payload: dict) -> dict:
         return {}
     lines = []
     if event == "SessionStart":
-        with lock():
-            waiting = attention()
-            claimed = sum(row["state"] == "claimed" for row in inbox.records())
-            _save({**holder(), "announced": sorted(waiting)})
-        if waiting or claimed:
-            lines.append(_message(waiting, claimed=claimed))
+        lines.append(_announce(mine, everything=True))
         last = (read_json(root() / "collector.json") or {}).get("at", 0)
         if time.time() - last > 900:
             lines.append(f"The mailbox collector has not run for 15 minutes. Check: {command('status')}")
     else:
-        fresh = _announce(mine)
-        if fresh:
-            lines.append(_message(fresh))
+        lines.append(_announce(mine))
     lines.append(_agy_wait_request(mine))
     return _wrap(provider, event, "\n".join(filter(None, lines)))
 
@@ -327,8 +325,7 @@ def hook_stop(provider: str, payload: dict) -> dict:
     if mine is None:
         return {}
     # An item is announced once per holder, so this cannot keep a turn going.
-    fresh = _announce(mine)
-    text = "\n".join(filter(None, [_message(fresh) if fresh else "", _agy_wait_request(mine)]))
+    text = "\n".join(filter(None, [_announce(mine), _agy_wait_request(mine)]))
     return {"decision": "continue" if provider == "agy" else "block", "reason": text} if text else {}
 
 
@@ -348,9 +345,9 @@ def wait(mine: dict, timeout: float = 86000) -> str:
             if (not _same(current, mine) or current.get("session") != mine.get("session")
                     or not alive(current)):
                 return ""
-            fresh = _announce(current)
-            if fresh:
-                return _message(fresh)
+            text = _announce(current)
+            if text:
+                return text
             time.sleep(POLL_SECONDS)
     return ""
 

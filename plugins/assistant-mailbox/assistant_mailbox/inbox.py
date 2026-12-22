@@ -287,7 +287,7 @@ def _strip_old() -> None:
     """A finished item keeps its id, so it cannot come back, but not its text."""
     with lock():
         for row in records():
-            if (row["state"] in FINAL and row["item"]["body"] and row["receipt"] == row["synced"]
+            if (row["state"] in FINAL and (row["item"]["body"] or row["item"]["links"])
                     and time.time() - row["state_at"] > KEEP_SECONDS):
                 write_json(_path(row["store"], row["item"]["id"]),
                            {**row, "item": {**row["item"], "body": "", "links": []}})
