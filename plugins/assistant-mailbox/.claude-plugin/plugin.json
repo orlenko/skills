@@ -1,0 +1,23 @@
+{
+  "name": "assistant-mailbox",
+  "displayName": "Assistant Mailbox",
+  "version": "0.1.0",
+  "description": "Leave to-dos, reminders and message drafts for one assistant session, from any agent on any of your machines.",
+  "author": {
+    "name": "Vlad Orlenko",
+    "url": "https://github.com/orlenko"
+  },
+  "homepage": "https://github.com/orlenko/skills/tree/main/plugins/assistant-mailbox",
+  "repository": "https://github.com/orlenko/skills",
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "assistant",
+    "mailbox",
+    "reminders",
+    "codex",
+    "claude"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/claude-hooks.json"
+}

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Assistant Mailbox"
+  short_description: "Leave to-dos, reminders and drafts for your assistant"
+  default_prompt: "Use $mailbox to leave this for my assistant."
+
+policy:
+  allow_implicit_invocation: true

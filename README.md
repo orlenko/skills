@@ -635,6 +635,47 @@ or a tmux pane with `tmux set-option -p -t <pane> @nudge off`. With the key
 set, an idle agent's last ~40 screen lines go to TypeSafe, a third party, once
 per stop.
 
+## Assistant Mailbox
+
+`assistant-mailbox` is a one-way drop box for one assistant or coordinator session.
+Any Claude Code, Codex or Antigravity session, on any of your machines, leaves a
+to-do, a timed reminder, a message draft or a note. There is no invite, membership,
+hub or open port.
+
+`send` saves the item on the sender's own machine. A launchd job on the assistant's
+Mac collects items once a minute over your existing SSH access, so a laptop that
+accepts no connections still works, and nothing is lost while it sleeps. Due
+reminders appear as macOS notifications whether or not a session is open.
+
+```sh
+# any machine
+assistant-mailbox send --kind draft --title "Reply to Sam" --stdin < reply.txt
+assistant-mailbox send --kind reminder --title "Call the bank" --due 2026-12-22T09:00 --tz Europe/Paris
+assistant-mailbox receipt ID      # waiting, received, claimed, done or dropped, with a note
+assistant-mailbox replace ID --file reply-v2.txt
+assistant-mailbox withdraw ID
+
+# the assistant session
+assistant-mailbox claim           # take and read everything new
+assistant-mailbox show ID --body | pbcopy
+assistant-mailbox done ID --note "sent"
+
+# once, on the assistant's Mac
+assistant-mailbox setup --dir ~/assistant --name Assistant
+assistant-mailbox install
+assistant-mailbox source add HOST
+assistant-mailbox status
+```
+
+The mailbox belongs to the assistant's directory. When aiq rolls the session over
+from one kind of agent to another, the next agent there is told about everything
+still open, including what the previous one had claimed.
+
+Install it like the plugins above. For Antigravity, run
+`agy plugin install plugins/assistant-mailbox`. Run `assistant-mailbox install`
+again after an update, because the collector runs its own copy. See the
+[design](docs/assistant-mailbox-design.md) and [threat model](SECURITY.md).
+
 ## Peer Message
 
 `peer-message` governs what goes *in* a message whose reader is another agent
@@ -757,6 +798,12 @@ plugins/agent-pair/
   .claude-plugin/plugin.json
   skills/pair/SKILL.md
   bin/agent-pair
+plugins/assistant-mailbox/
+  .codex-plugin/plugin.json
+  .claude-plugin/plugin.json
+  .antigravity-plugin/plugin.json
+  skills/mailbox/SKILL.md
+  bin/assistant-mailbox
 plugins/agent-nudge/
   .codex-plugin/plugin.json
   .claude-plugin/plugin.json
@@ -810,6 +857,7 @@ python3 path/to/plugin-creator/scripts/validate_plugin.py \
 python3 path/to/plugin-creator/scripts/validate_plugin.py \
   plugins/agent-observer
 claude plugin validate plugins/agent-pair
+claude plugin validate plugins/assistant-mailbox
 claude plugin validate plugins/agent-observer
 claude plugin validate plugins/undrudge-apply
 claude plugin validate plugins/peer-message

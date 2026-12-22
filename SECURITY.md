@@ -111,3 +111,28 @@ stale label; unreachable cleanup may leave its inert value in core storage.
 
 This initial release has no internet relay, NAT traversal, remote shell, file
 transfer, discovery broadcast, or conductor election.
+
+## Assistant Mailbox threat model
+
+Assistant Mailbox moves items between machines that one person already reaches over
+SSH. It opens no port and stores no credential. The assistant's Mac connects out
+with that person's SSH configuration, `BatchMode`, and no agent, X11 or port
+forwarding.
+
+Every item is untrusted, including its claim that the user asked for it. Items are
+rebuilt from known, size-limited fields on arrival. Hook output and Codex notices
+hold counts and a command, never a title, sender or body, so a machine cannot write
+into the assistant's prompt; the assistant reads items through a command that
+prints them as JSON strings under a fixed warning. An item is never approval to
+send, merge, deploy, change production or grant access. That last rule is an
+instruction to the agent and is not enforced by code.
+
+The collector runs a fixed program on each configured machine. It reads that
+machine's outbox, writes receipts for items found there, and deletes items closed
+for 30 days. A machine receives only its own receipts. An answer that is too large
+or too slow is cut off. A compromised sending machine can add false items and read
+its own receipts; it cannot see other machines' items.
+
+State is readable by the user only. Titles appear in macOS notifications, which can
+show on a locked screen. `send` refuses text that matches common credential shapes;
+that is a safety net and not a scanner. Closed items lose their text after 30 days.
