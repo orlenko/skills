@@ -49,15 +49,15 @@ not from head-side scripts. Unknown fields and unsupported versions are refused.
 
 The complete automatic integration gate remains
 [`.github/workflows/test.yml`](../.github/workflows/test.yml): Ubuntu and macOS
-with Python **3.10 and 3.13**, a five-minute job bound, Node present, all 18 named
-JSON manifest validations, and the four complete plugin suites. Suites retain
+with Python **3.10 and 3.13**, a five-minute job bound, Node present, all 26 named
+JSON manifest validations, and the five complete plugin suites. Suites retain
 `-W error::ResourceWarning` and run even when a different suite fails. A local
 suite, one toolkit snapshot, or cached/subset results do not stand in for that
 matrix. Keep the real index and inspect the actual staged content and metadata
 for secrets/private material before publishing; no private-input skip is a pass.
 
-The configuration maps Node, those 18 manifest paths and those four suite argv
-arrays directly (23 checks). `python` means the interpreter selected by CI;
+The configuration maps Node, those 26 manifest paths and those five suite argv
+arrays directly (32 checks). `python` means the interpreter selected by CI;
 README's `python3` examples and the toolkit's bootstrap interpreter are distinct
 routes. This mapping does not qualify a local `python`/Node search path or test
 environment. Preserve gate parity whenever the workflow or configuration changes.

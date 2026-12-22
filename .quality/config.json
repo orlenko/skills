@@ -270,6 +270,118 @@
         ]
       },
       {
+        "id": "manifest-19",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/assistant-mailbox/.codex-plugin/plugin.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-20",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/assistant-mailbox/.claude-plugin/plugin.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-21",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/assistant-mailbox/.antigravity-plugin/plugin.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-22",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/assistant-mailbox/hooks/codex-hooks.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-23",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/assistant-mailbox/hooks/claude-hooks.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-24",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/assistant-mailbox/hooks.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-25",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/peer-message/.codex-plugin/plugin.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
+        "id": "manifest-26",
+        "argv": [
+          "python",
+          "-m",
+          "json.tool",
+          "plugins/peer-message/.claude-plugin/plugin.json"
+        ],
+        "timeout_seconds": 30,
+        "max_log_bytes": 65536,
+        "effects": [
+          "Reads and parses the named public JSON manifest; emits its content to the private bounded log."
+        ]
+      },
+      {
         "id": "agent-observer",
         "argv": [
           "python",
@@ -337,6 +449,25 @@
           "discover",
           "-s",
           "plugins/agent-nudge/tests",
+          "-v"
+        ],
+        "timeout_seconds": 300,
+        "max_log_bytes": 1048576,
+        "effects": [
+          "Runs the existing plugin suite with subprocesses and disposable fixture state; loopback listeners, process inspection and external-runtime requirements depend on the suite. This local route is not qualified or enabled."
+        ]
+      },
+      {
+        "id": "assistant-mailbox",
+        "argv": [
+          "python",
+          "-W",
+          "error::ResourceWarning",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "plugins/assistant-mailbox/tests",
           "-v"
         ],
         "timeout_seconds": 300,
