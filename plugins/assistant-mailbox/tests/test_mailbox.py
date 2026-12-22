@@ -239,6 +239,29 @@ class AssistantTests(Base):
         self.assertEqual(len([k for k in session.attention() if k.endswith("#withdrawn")]), 1)
         self.assertEqual([row["id"] for row in inbox.listing()], [self_claimed])
 
+    def test_withdraw_after_every_history(self):
+        def play(finish, replaces):
+            item = self.send(kind="reminder", due=due(3600))
+            if finish:
+                inbox.claim([item])
+            if finish in ("done", "dropped"):
+                inbox.finish(item, finish, "", early=True)
+            for _ in range(replaces):
+                outbox.replace(item, {"due": due(-5)})
+                inbox.sync_local()
+            outbox.withdraw(item)
+            inbox.sync_local()
+            told = any(k.endswith("#withdrawn") and item in k for k in session.attention())
+            return inbox.find(item)["state"], outbox.receipt(item)["status"], told
+
+        for finish in (None, "claimed", "done", "dropped"):
+            for replaces in (0, 1, 2):
+                with self.subTest(finish=finish, replaces=replaces):
+                    state = finish if finish in ("done", "dropped") and not replaces else "withdrawn"
+                    self.assertEqual(play(finish, replaces), (state, state, finish == "claimed"))
+        inbox.collect()
+        self.assertEqual(self.shown, [])
+
     def test_a_slow_pull_cannot_put_an_old_receipt_back(self):
         item = self.send()
         inbox.claim([item])
@@ -717,7 +740,7 @@ class ProcessTests(Base):
         self.setup_mac()
         self.send()
         settings = '{"autoMemoryDirectory": "/x y"}'
-        cases = [("claude", "-p"), ("claude", "--settings", settings, "-p", "hi"), ("claude", "--print"),
+        cases = [("claude", "-p"), ("claude", "--settings", settings, "-p", "hi"), ("claude", "--print"), ("claude", "-cp", "hi"),
                  ("codex", "exec", "hi"), ("codex", "--yolo", "-c", "a=b", "exec"), ("codex", "review"),
                  ("agy", "--print=x"), ("agy", "--model", "m", "-p", "x")]
         running = [(case, self.agent(case[0], self.hook("context", "SessionStart", case[0], "a"), *case[1:]))

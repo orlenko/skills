@@ -128,7 +128,7 @@ def merge(store: str, source: str, item: dict) -> bool:
     if item["withdrawn"]:
         if before == "claimed":
             record["was"] = "claimed"  # someone may be about to use the old text
-        if before in ("done", "dropped"):
+        if record["state"] in ("done", "dropped"):  # this version; an unread one after it is open
             _put(record)
         else:
             _put(record, "withdrawn")

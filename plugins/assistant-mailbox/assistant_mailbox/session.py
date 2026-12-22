@@ -9,6 +9,7 @@ from __future__ import annotations
 import calendar
 import json
 import os
+import re
 import selectors
 import shlex
 import shutil
@@ -84,8 +85,8 @@ def _one_shot(kind: str, argv: list[str]) -> bool:
             return False
         if kind == "codex" and word in CODEX_VALUES:
             next(words, None)
-        elif word.split("=", 1)[0] in ONE_SHOT[kind]:
-            return True
+        elif word.split("=", 1)[0] in ONE_SHOT[kind] or (kind == "claude" and re.fullmatch(r"-[a-z]*p", word)):
+            return True  # the pattern is for joined flags, like `claude -cp`
     return False
 
 
