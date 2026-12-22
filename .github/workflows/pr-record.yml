@@ -1,0 +1,23 @@
+# Reads the pull request's description, changed files and .github/tiers.txt, and fails when the review record is
+# missing or claims too low a tier. Rules: https://github.com/orlenko/software-quality/blob/main/docs/process.md
+# It checks out nothing and can only read, so it follows that repository's main branch: a fix there reaches here.
+name: pr-record
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-record-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: orlenko/software-quality/actions/pr-record@main

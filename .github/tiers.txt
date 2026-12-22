@@ -1,0 +1,20 @@
+# Sensitive paths, read by the review-record check on every pull request
+# (https://github.com/orlenko/software-quality/blob/main/docs/process.md#checks).
+# B <glob>                a change to these files is tier B
+# skip <glob>             never raises a change to B
+# release <glob> <regex>  version-only when every changed line matches the regex
+# reviewer <name>         a name the record's `Reviewed:` lines may use
+# `*` stays in one folder, `**` crosses folders. An entry that matches no file fails the check.
+
+ships-on-merge
+reviewer hostile-eyes
+reviewer astra
+
+B plugins/agent-orchestra/agent_orchestra/{core,hub,member,protocol,keys,podium,codex_wake,hooks,terminal_control}.py
+B plugins/agent-pair/agent_pair/{core,server,client,codex_wake}.py
+B plugins/agent-observer/agent_observer/{remote,ingest,web,httpserver,exporter,runtime}.py
+B plugins/agent-nudge/agent_nudge/**
+B plugins/*/hooks/**
+B plugins/agent-orchestra/hooks.json
+B plugins/assistant-mailbox/**/*.py
+skip plugins/*/tests/**

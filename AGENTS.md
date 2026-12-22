@@ -14,13 +14,9 @@ supplies the repository's parts. Only the owner changes this block.
 Skills are installed from this repository, so a merge to main ships by itself.
 Stop rule 11's merge-on-green exception does not apply here.
 
-**Tier B paths** (source files; test files are not listed):
-
-- `plugins/agent-orchestra/agent_orchestra/{core,hub,member,protocol,keys,podium,codex_wake,hooks}.py`
-- `plugins/agent-pair/agent_pair/{core,server,client,codex_wake}.py`
-- `plugins/agent-observer/agent_observer/{remote,ingest,web,httpserver,exporter,runtime}.py`
-- `plugins/agent-nudge/agent_nudge/**`
-- `plugins/*/hooks/**`, `plugins/agent-orchestra/hooks.json`
+**Tier B paths** are in [`.github/tiers.txt`](.github/tiers.txt). The `pr-record`
+check matches the changed files against it and reads the record from the pull
+request's description, in the form the shared process gives.
 
 **Triggers** (a change is B if it matches one):
 
