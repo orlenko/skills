@@ -281,7 +281,14 @@ def _exclusive_consumer(
             raise keys.KeysError(
                 "another foreground terminal reader makes the owner ambiguous"
             )
-    if not seen_owner:
+    # The scan can wait for a busy process, and the person may suspend or leave the
+    # agent meanwhile: the text would then reach their shell.
+    now = process(owner)
+    if not seen_owner or (now.start, now.tty, now.foreground) != (
+        info.start,
+        info.tty,
+        info.group,
+    ):
         raise keys.KeysError("owner changed during foreground verification")
 
 

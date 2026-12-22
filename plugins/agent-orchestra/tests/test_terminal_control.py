@@ -1171,8 +1171,36 @@ class FramingTests(unittest.TestCase):
                 native, "_group_members", return_value=[(200, owner), (300, child)]
             ),
             mock.patch.object(native, "_reads_tty", return_value=False),
+            mock.patch.object(native, "process", return_value=owner),
         ):
             native._exclusive_consumer(200, owner, {100, 200}, time.monotonic() + 2)
+
+    def test_the_foreground_moving_during_the_scan_refuses(self):
+        owner = native.Process(100, 200, 7, 200, (2,))
+        child = native.Process(200, 200, 7, 200, (3,))
+        for name, later in (
+            ("suspended", native.Process(100, 200, 7, 100, (2,))),
+            ("replaced", native.Process(100, 200, 7, 200, (9,))),
+            ("another terminal", native.Process(100, 200, 8, 200, (2,))),
+        ):
+            now = [owner]
+
+            def scan(*_args, later=later, now=now):
+                now[0] = later
+                return False
+
+            with (
+                self.subTest(name),
+                mock.patch.object(
+                    native, "_group_members", return_value=[(200, owner), (300, child)]
+                ),
+                mock.patch.object(native, "_reads_tty", side_effect=scan),
+                mock.patch.object(
+                    native, "process", side_effect=lambda _pid, now=now: now[0]
+                ),
+                self.assertRaisesRegex(keys.KeysError, "owner changed"),
+            ):
+                native._exclusive_consumer(200, owner, {100, 200}, time.monotonic() + 2)
 
     def test_protected_live_group_member_is_never_silently_ignored(self):
         from types import SimpleNamespace
