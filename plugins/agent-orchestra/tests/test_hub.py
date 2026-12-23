@@ -1458,20 +1458,24 @@ class HubServerTests(TempHomeTests):
         created = self._create()
         conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
         self.assertEqual(conductor["role"], "conductor")
+        admin = admin_connection(created["orchestra_id"])
+        minted = api_request(admin, "POST", "/v1/invite", {"role": "player", "parent": None})
+        _player, player_conn = self._join(minted["invite"], "Player")
         closed = api_request(conductor_conn, "POST", "/v1/close")
         self.assertTrue(closed["ok"])
-        # The conductor has not called since the close, so the hub is still up.
+        # The player has not called since the close, so the hub is still up.
         self.assertTrue(_pid_alive(created["hub_pid"]))
         self.assertFalse(hub_alive(created["orchestra_id"]))
         config = read_json(core.hub_dir(created["orchestra_id"]) / "hub.json")
         self.assertEqual(config["closed_at"], closed["closed_at"])
 
-        with self.assertRaises(APIError) as gone:
-            api_request(conductor_conn, "GET", "/v1/status", timeout=5)
-        self.assertEqual(gone.exception.status, 410)
-        self.assertEqual(str(gone.exception), "Orchestra is closed")
+        for connection in (conductor_conn, player_conn):
+            with self.assertRaises(APIError) as gone:
+                api_request(connection, "GET", "/v1/status", timeout=5)
+            self.assertEqual(gone.exception.status, 410)
+            self.assertEqual(str(gone.exception), "Orchestra is closed")
 
-        # That 410 was the last member owed the news, so the watcher exits.
+        # The player was the last member owed the news, so the watcher exits.
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and _pid_alive(created["hub_pid"]):
             time.sleep(0.1)
@@ -1504,6 +1508,36 @@ class HubServerTests(TempHomeTests):
         )
 
         self._patch_hub("CLOSE_GRACE_SECONDS", 1.0)
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive())
+
+    def test_the_member_that_closes_need_not_call_again(self):
+        created = self._create()
+        self._patch_hub("CLOSE_CHECK_INTERVAL_SECONDS", 0.1)
+        self._patch_hub("CLOSE_GRACE_SECONDS", 600.0)
+        thread = self._serve_in_process(created)
+        admin = admin_connection(created["orchestra_id"])
+        _conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
+        minted = api_request(admin, "POST", "/v1/invite", {"role": "player", "parent": None})
+        _player, player_conn = self._join(minted["invite"], "Player")
+
+        api_request(conductor_conn, "POST", "/v1/close")
+        time.sleep(0.5)
+        self.assertTrue(thread.is_alive())  # the player has not been told yet
+        with self.assertRaises(APIError) as gone:
+            api_request(player_conn, "GET", "/v1/status", timeout=5)
+        self.assertEqual(gone.exception.status, 410)
+
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive())
+
+    def test_a_lone_conductor_gets_the_close_reply_before_the_hub_exits(self):
+        created = self._create()
+        self._patch_hub("CLOSE_CHECK_INTERVAL_SECONDS", 0.05)
+        self._patch_hub("CLOSE_GRACE_SECONDS", 600.0)
+        thread = self._serve_in_process(created)
+        _conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
+        self.assertTrue(api_request(conductor_conn, "POST", "/v1/close")["ok"])
         thread.join(timeout=15)
         self.assertFalse(thread.is_alive())
 
@@ -1599,8 +1633,6 @@ class HubServerTests(TempHomeTests):
         orchestra_id = created["orchestra_id"]
         _conductor, conductor_conn = self._join(created["conductor_invite"], "Conductor")
         api_request(conductor_conn, "POST", "/v1/close")
-        with self.assertRaises(APIError):
-            api_request(conductor_conn, "GET", "/v1/status", timeout=5)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and _pid_alive(created["hub_pid"]):
             time.sleep(0.1)

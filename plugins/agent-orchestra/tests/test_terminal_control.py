@@ -1171,8 +1171,36 @@ class FramingTests(unittest.TestCase):
                 native, "_group_members", return_value=[(200, owner), (300, child)]
             ),
             mock.patch.object(native, "_reads_tty", return_value=False),
+            mock.patch.object(native, "process", return_value=owner),
         ):
             native._exclusive_consumer(200, owner, {100, 200}, time.monotonic() + 2)
+
+    def test_the_foreground_moving_during_the_scan_refuses(self):
+        owner = native.Process(100, 200, 7, 200, (2,))
+        child = native.Process(200, 200, 7, 200, (3,))
+        for name, later in (
+            ("suspended", native.Process(100, 200, 7, 100, (2,))),
+            ("replaced", native.Process(100, 200, 7, 200, (9,))),
+            ("another terminal", native.Process(100, 200, 8, 200, (2,))),
+        ):
+            now = [owner]
+
+            def scan(*_args, later=later, now=now):
+                now[0] = later
+                return False
+
+            with (
+                self.subTest(name),
+                mock.patch.object(
+                    native, "_group_members", return_value=[(200, owner), (300, child)]
+                ),
+                mock.patch.object(native, "_reads_tty", side_effect=scan),
+                mock.patch.object(
+                    native, "process", side_effect=lambda _pid, now=now: now[0]
+                ),
+                self.assertRaisesRegex(keys.KeysError, "owner changed"),
+            ):
+                native._exclusive_consumer(200, owner, {100, 200}, time.monotonic() + 2)
 
     def test_protected_live_group_member_is_never_silently_ignored(self):
         from types import SimpleNamespace
@@ -1473,6 +1501,87 @@ class NativeAbiTests(unittest.TestCase):
         finally:
             left.close()
             right.close()
+
+    def test_a_process_busy_with_files_is_not_refused(self):
+        self._isolated_group_probe("""
+            info = native.process(os.getpid())
+            busy = (
+                "import os\\nprint(1, flush=True)\\nwhile True:\\n"
+                " opened = [os.open(os.devnull, 0) for _ in range(20)]\\n"
+                " [os.close(fd) for fd in opened]"
+            )
+            with subprocess.Popen([sys.executable, "-I", "-S", "-c", busy], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                try:
+                    child.stdout.readline()
+                    for _ in range(50):
+                        assert not native._reads_tty(child.pid, info.tty)
+                finally:
+                    child.kill()
+        """)
+
+    def test_a_vanished_descriptor_asks_for_another_listing(self):
+        gone, seen, reads = (False, False), (False, True), (True, True)
+        for passes, expected, count in (
+            ([seen], False, 1),
+            ([reads], True, 1),
+            ([(True, False)], True, 1),
+            ([gone, seen], False, 2),
+            ([gone, reads], True, 2),  # it had moved to another number
+            ([gone] * 9 + [reads], True, 10),
+            ([gone] * 10, False, 10),
+        ):
+            with (
+                self.subTest(passes=passes),
+                mock.patch.object(native, "_scan_descriptors", side_effect=passes) as scan,
+            ):
+                self.assertEqual(native._reads_tty(300, 7), expected)
+                self.assertEqual(scan.call_count, count)
+        refused = keys.KeysError("descriptor metadata unavailable or exceeds bound")
+        with mock.patch.object(native, "_scan_descriptors", side_effect=refused) as scan:
+            with self.assertRaises(keys.KeysError):
+                native._reads_tty(300, 7)
+        self.assertEqual(scan.call_count, 1)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS descriptor queries")
+    def test_only_a_closed_descriptor_is_skipped(self):
+        import errno
+        from types import SimpleNamespace
+
+        def listing(_pid, flavor, _arg, buffer, _size):
+            buffer[:16] = struct.pack("iIiI", 5, 1, 6, 1)
+            return 16
+
+        for code, refuses in ((errno.EBADF, False), (errno.EPERM, True), (errno.ENOENT, True), (errno.ESRCH, True)):
+            def query(_pid, _fd, _flavor, _buffer, _size, code=code):
+                native.ctypes.set_errno(code)
+                return 0
+
+            library = SimpleNamespace(proc_pidinfo=listing, proc_pidfdinfo=query)
+            with self.subTest(code=code), mock.patch.object(native.core, "_libc", return_value=library), mock.patch.object(native.os, "stat", return_value=SimpleNamespace(st_rdev=1)):
+                if refuses:
+                    with self.assertRaises(keys.KeysError):
+                        native._scan_descriptors(300, 7, time.monotonic() + 2)
+                else:
+                    self.assertEqual(native._scan_descriptors(300, 7, time.monotonic() + 2), (False, False))
+
+    def test_a_busy_process_that_holds_a_terminal_is_found_every_time(self):
+        self._isolated_group_probe("""
+            import pty
+            leader, follower = pty.openpty()
+            tty = os.fstat(follower).st_rdev
+            busy = (
+                "import os\\nprint(1, flush=True)\\nwhile True:\\n"
+                " opened = [os.open(os.devnull, 0) for _ in range(20)]\\n"
+                " [os.close(fd) for fd in opened]"
+            )
+            with subprocess.Popen([sys.executable, "-I", "-S", "-c", busy], stdin=follower, stdout=subprocess.PIPE) as child:
+                try:
+                    child.stdout.readline()
+                    for _ in range(50):
+                        assert native._reads_tty(child.pid, tty)
+                finally:
+                    child.kill()
+        """)
 
     def test_foreground_group_enumeration_and_pipe_stdin_metadata(self):
         self._isolated_group_probe("""
