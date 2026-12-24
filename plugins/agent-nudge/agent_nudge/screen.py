@@ -100,17 +100,24 @@ _NEGATED_AFTER = re.compile(r"^[^.;:\n]{0,15}\b(?:and|but) (?:isn't|is not|aren'
 # that names its wake-up is no obstacle. A stated block or an open request still is.
 _WAIT = re.compile(r"waiting|until|once|when", re.I)
 _WAKER = re.compile(
-    r"\b(?:wakes?|waking|notif(?:y|ies)|pings?) (?:me|this session)\b"
+    r"\b(?:wakes?|waking|resumes?|notif(?:y|ies)|pings?) (?:me|this session)\b"
     r"|\bI(?:'ll| will) (?:be|get) (?:woken|notified|pinged)\b",
     re.I,
 )
 _NO_WAKER = re.compile(r"\b(?:nothing|nobody|no one|no|not|never|without|won't|doesn't|can't|cannot|"
                        r"didn't|isn't|if|unless|should|could|might)\b[^.;:\n]{0,60}$", re.I)
+# Any sign that the wake-up is gone or only hoped for. This reads the whole reply and can
+# misfire on "the last run failed": a wrong push-back costs one line, a wrong silence can
+# leave a session stopped until someone notices.
+_DEAD_WAKER = re.compile(r"\b(?:ended|exited|died|dead|stopped|crashed|killed|failed|expired|gone|"
+                         r"timed out|not running|supposed to|hopefully|i hope)\b", re.I)
 
 
 def names_waker(text: str) -> bool:
-    """The agent says what will wake it, and does not say that nothing will."""
+    """The agent says what will wake it, and nothing suggests that it won't."""
     flat = " ".join(text.split())
+    if _DEAD_WAKER.search(flat):
+        return False
     return any(not _NO_WAKER.search(flat[max(0, m.start() - 80):m.start()]) for m in _WAKER.finditer(flat))
 
 

@@ -82,12 +82,17 @@ class ScreenTest(unittest.TestCase):
     def test_a_wait_that_names_its_wake_up_is_no_blocker(self):
         covered = ["I'm only waiting for #73 to merge. watch.sh checks it and wakes me.",
                    "Waiting on CI. A background wait will wake me when it ends.",
+                   "Waiting for #73. The background task will resume me.",
                    "Nothing to do until #73 merges; I'll be notified by the monitor."]
         stuck = ["Waiting for #73 to merge. Nothing will wake me.",
                  "Waiting for #73 to merge, and the script won't wake me.",
                  "Waiting for #73 to merge. If a script wakes me I'll carry on.",
                  "Blocked on the engine defect. watch.sh wakes me when it changes.",
-                 "Waiting for the merge. I asked the conductor for a ruling; mail wakes me."]
+                 "Waiting for the merge. I asked the conductor for a ruling; mail wakes me.",
+                 "Waiting for #73 to merge. watch.sh wakes me when it changes, but it exited an hour ago.",
+                 "Waiting for #73 to merge. The monitor that wakes me has ended.",
+                 "Waiting for #73. The script was supposed to wake me but it died.",
+                 "Waiting for #73 to merge. Hopefully something wakes me."]
         for text in covered:
             self.assertFalse(screen.claims_blocker(text), text)
         for text in stuck:

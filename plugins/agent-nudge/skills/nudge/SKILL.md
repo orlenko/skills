@@ -57,7 +57,9 @@ pushes back once: can you do something about it? Check recent PRs for
 someone else's fix, ask your conductor, manager agent or pair partner, or fix
 it yourself in a PR stacked under your work. If it truly needs a person, name
 the decision. This goes out even when the reply was a permission question or
-the player has no open task. A wait on the user ("waiting on your recording")
+the player has no open task. A wait that names what will wake the agent
+("waiting for #73; watch.sh wakes me") doesn't count, unless the reply suggests
+that the wake-up has ended or is only hoped for. A wait on the user ("waiting on your recording")
 doesn't count, and neither does a denial ("nothing is blocked"). It's a phrase
 match on the reply, because Jev couldn't separate these cases on real screens.
 
