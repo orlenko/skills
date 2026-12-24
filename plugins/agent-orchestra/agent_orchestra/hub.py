@@ -1494,6 +1494,19 @@ class HubStore:
                 self._mark_hub_json_closed(closed_at)
             return {"ok": True, "closed_at": closed_at}
 
+    def closer_told(self, principal: dict[str, Any]) -> None:
+        """Count the member that closed the orchestra as told: the reply said
+        so. Its monitor stops on the local record and may never call again,
+        which would keep the hub up for the whole grace period."""
+        if principal.get("kind") != "member":
+            return
+        with self.changed:
+            self.db.execute(
+                "UPDATE members SET last_seen_at=? WHERE id=?", (now(), principal["id"])
+            )
+            self.db.commit()
+            self.changed.notify_all()
+
     def closed_at(self) -> float | None:
         with self.lock:
             closed_at = self._get("closed_at")
@@ -1771,6 +1784,9 @@ class OrchestraHandler(BaseHTTPRequestHandler):
                 # The process stays up; the close watcher in serve() decides
                 # when every member has been told and shuts it down then.
                 self._respond(200, store.close(principal))
+                # Only now: once everyone is told, the process may exit, and
+                # the member that closed must get this reply first.
+                store.closer_told(principal)
                 return
             raise APIError(404, "Endpoint not found")
         except APIError as exc:

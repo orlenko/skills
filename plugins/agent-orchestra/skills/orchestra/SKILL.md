@@ -587,6 +587,45 @@ self`.
 - Mint child invites only for work this member owns. Hand the complete `or1.`
   string to the user or to the session that will run the child.
 
+## Watchers
+
+A watcher here is something you set up to start your own turns: a timer, a cron
+job, a loop, a script that types into your session. Every wake rereads the
+session's whole context, so a noisy watcher can use up an account and change
+nothing. These rules do not cover services the user runs, such as agent-nudge.
+Leave those alone.
+
+Do not build a watcher for mail that already wakes an idle seat; "Which acts
+wake an idle seat" lists it. A `status`, or a `tell` without `STATE`, wakes
+nobody when its `NEED` is `none`. To follow an owner's progress, use
+`tasks --task ID --wait SECONDS`. An `agy` seat without a verified terminal still
+needs its background `wait`; see "Hooks and wake behaviour".
+
+- **Let the script do the work.** It fetches, compares, filters, and records,
+  with no model call. When nothing needs a decision, no session wakes.
+- **Name the action first.** Before adding a check, write down what you would do
+  if it fired. If the answer is "note it" or "look again later", write it to a
+  file and wake nobody.
+- **Wake only for work you can do now:** an urgent production failure, or a
+  follow-up you promised that has come due. Recoveries, staging blips, moving
+  numbers, and CI that is still running go to the file. Read it when you next
+  have work on that subject.
+- **Wake once per incident.** The script remembers what it reported. A signal
+  stays clear for an hour before it can wake anyone again.
+- **Cap the wakes.** After 12 in a day, the script sends one message saying it is
+  too noisy, then wakes only for urgent production failures until you fix it.
+- **Put the facts in the wake:** what changed, the reading, a link, and the action
+  expected. The session should not have to rediscover them.
+- **Keep the turn small.** Handle that one item and stop. If it needs real work,
+  do it in a fresh session or sub-agent, not on top of a long history.
+- **Give it an end:** the condition or date after which the script stops itself.
+
+If two wakes in a row from your watcher led to no action, fix or remove its
+trigger before anything else. Checking is not progress: progress is a fix, a
+decision, or a closed item. With nothing unblocked, stop; an idle player is
+fine. If an assigned task is stuck, send `ACT block` first, because nobody reads
+a player's pane.
+
 ## Hooks and wake behaviour
 
 The inbox monitor starts automatically on `join`. Every later command checks it

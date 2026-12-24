@@ -79,6 +79,25 @@ class ScreenTest(unittest.TestCase):
         for text in no:
             self.assertFalse(screen.claims_blocker(text), text)
 
+    def test_a_wait_that_names_its_wake_up_is_no_blocker(self):
+        covered = ["I'm only waiting for #73 to merge. watch.sh checks it and wakes me.",
+                   "Waiting on CI. A background wait will wake me when it ends.",
+                   "Waiting for #73. The background task will resume me.",
+                   "Nothing to do until #73 merges; I'll be notified by the monitor."]
+        stuck = ["Waiting for #73 to merge. Nothing will wake me.",
+                 "Waiting for #73 to merge, and the script won't wake me.",
+                 "Waiting for #73 to merge. If a script wakes me I'll carry on.",
+                 "Blocked on the engine defect. watch.sh wakes me when it changes.",
+                 "Waiting for the merge. I asked the conductor for a ruling; mail wakes me.",
+                 "Waiting for #73 to merge. watch.sh wakes me when it changes, but it exited an hour ago.",
+                 "Waiting for #73 to merge. The monitor that wakes me has ended.",
+                 "Waiting for #73. The script was supposed to wake me but it died.",
+                 "Waiting for #73 to merge. Hopefully something wakes me."]
+        for text in covered:
+            self.assertFalse(screen.claims_blocker(text), text)
+        for text in stuck:
+            self.assertTrue(screen.claims_blocker(text), text)
+
     def test_reply_skips_the_wrapped_nudge(self):
         sent = daemon.GENERIC.format(minutes=10)
         wrapped = sent[:90] + "\n  " + sent[90:]
@@ -432,6 +451,21 @@ class NudgerTest(unittest.TestCase):
         self.advance(240)
         self.assertNotIn("obstacle has you stopped", self.sent[-1])
 
+    def test_no_pushback_when_the_reply_names_its_wake_up(self):
+        daemon.set_mode("live")
+        self._stop_with_reply("I'm only waiting for #73 to merge. watch.sh checks it and wakes me.")
+        self.verdict["nudge_again_p"] = 0.1
+        self.advance(31)
+        self.advance(300)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_pushback_when_a_wait_has_no_wake_up(self):
+        daemon.set_mode("live")
+        self._stop_with_reply("I'm only waiting for #73 to merge.")
+        self.verdict["nudge_again_p"] = 0.1
+        self.advance(31)
+        self.assertIn("obstacle has you stopped", self.sent[-1])
+
     def test_no_pushback_for_a_plain_reply(self):
         daemon.set_mode("live")
         self._stop_with_reply("Done: pushed abc1234, tests pass.")
@@ -501,6 +535,16 @@ class NudgerTest(unittest.TestCase):
         self.nudger.tick()
         self.advance(11)
         self.assertIn("nothing is watching", self.sent[0])
+
+    def test_idle_nudges_accept_a_quiet_wait_and_ask_for_a_script(self):
+        self.assertIn("only waiting, that is fine", daemon.GENERIC)
+        self.assertLess(daemon.POINTED.index("Check it now"), daemon.POINTED.index("already covers it"))
+        for text in (daemon.GENERIC, daemon.POINTED):
+            sent = text.format(minutes=10)
+            self.assertIn("does the checking itself", sent)
+            self.assertIn("only when there is something for you to do", sent)
+            self.assertNotIn("scheduled wake-up", sent)
+            self.assertNotIn("{", sent)
 
     def test_watcher_extends_the_wait(self):
         daemon.set_mode("live")
