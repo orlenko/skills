@@ -82,17 +82,21 @@ def cmd_status(args) -> None:
     daemon.load_env_file()  # report the judge as the service sees it
     rows = _recent_log(24)
     outcomes = [r for r in rows if r.get("event") == "outcome"]
+    later = sum(1 for r in outcomes if r.get("ran_seconds", 0) >= 120)
+    earlier = len(outcomes) - later
     value = {
         "version": __version__,
         "mode": daemon.mode(),
         "daemon_pid": daemon.daemon_pid(),
         "judge": "on" if judge.enabled() else "off (no TYPESAFE_API_KEY)",
         "last_24h": dict(Counter(r.get("event") for r in rows)),
-        "resumed_work_after_nudge": sum(1 for r in outcomes if r.get("ran_seconds", 0) >= 120),
-        "replied_only": sum(1 for r in outcomes if r.get("ran_seconds", 0) < 120),
+        "last_screen_change_at_least_120s_after_nudge": later,
+        "last_screen_change_under_120s_after_nudge": earlier,
         "state_dir": str(daemon.home()),
         "env_file": str(daemon.env_file()),
     }
+    if args.json:  # Keep the original JSON keys for existing status consumers.
+        value.update(resumed_work_after_nudge=later, replied_only=earlier)
     _print(value, args.json)
 
 
@@ -103,7 +107,9 @@ def cmd_log(args) -> None:
         return
     for row in rows:
         stamp = time.strftime("%m-%d %H:%M", time.localtime(row.get("ts", 0)))
-        detail = row.get("reason") or row.get("kind") or (f"ran {row.get('ran_seconds')} s" if row.get("event") == "outcome" else "")
+        detail = row.get("reason") or row.get("kind") or ""
+        if row.get("event") == "outcome":
+            detail = f"last screen change {row.get('ran_seconds')} s after nudge"
         print(f"{stamp} {row.get('event', ''):<11} {row.get('pane', ''):>5} {row.get('agent', ''):<6} {detail}  {row.get('path', '')}")
 
 
