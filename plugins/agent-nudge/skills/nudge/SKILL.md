@@ -45,7 +45,9 @@ There is a cap of 12 nudges per pane per day.
 When Jev reads the last message as waiting on something outside the agent,
 and nothing in the footer is watching for it, the nudge says so and asks the
 agent to check now or to set up a watch. Every other nudge asks whether the
-goal is done or blocked. Nudges start with `[agent-nudge]`, so an agent never
+goal is done or blocked. Both accept a quiet wait as an answer, and both ask
+for a script that does the checking and wakes the agent only when there is
+something for it to do. Nudges start with `[agent-nudge]`, so an agent never
 takes one for its user.
 
 When an agent answers a nudge by naming an obstacle and stopping ("blocked on

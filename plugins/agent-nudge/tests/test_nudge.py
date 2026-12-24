@@ -502,6 +502,16 @@ class NudgerTest(unittest.TestCase):
         self.advance(11)
         self.assertIn("nothing is watching", self.sent[0])
 
+    def test_idle_nudges_accept_a_quiet_wait_and_ask_for_a_script(self):
+        self.assertIn("only waiting, that is fine", daemon.GENERIC)
+        self.assertIn("already covers it, name it and stop", daemon.POINTED)
+        for text in (daemon.GENERIC, daemon.POINTED):
+            sent = text.format(minutes=10)
+            self.assertIn("does the checking itself", sent)
+            self.assertIn("only when there is something for you to do", sent)
+            self.assertNotIn("scheduled wake-up", sent)
+            self.assertNotIn("{", sent)
+
     def test_watcher_extends_the_wait(self):
         daemon.set_mode("live")
         self.screen = claude_screen(IDLE_BODY, footer="  ⏵⏵ bypass permissions on · 1 monitor ·")
