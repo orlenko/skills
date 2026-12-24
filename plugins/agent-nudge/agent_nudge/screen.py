@@ -96,12 +96,33 @@ _NEGATED_BEFORE = re.compile(r"\b(?:nothing|not|no|no longer|isn't|aren't|never|
 _NEGATED_AFTER = re.compile(r"^[^.;:\n]{0,15}\b(?:and|but) (?:isn't|is not|aren't)\b", re.I)
 
 
+# The nudge accepts "waiting for #73 to merge; watch.sh wakes me" as an answer, so a wait
+# that names its wake-up is no obstacle. A stated block or an open request still is.
+_WAIT = re.compile(r"waiting|until|once|when", re.I)
+_WAKER = re.compile(
+    r"\b(?:wakes?|waking|notif(?:y|ies)|pings?) (?:me|this session)\b"
+    r"|\bI(?:'ll| will) (?:be|get) (?:woken|notified|pinged)\b",
+    re.I,
+)
+_NO_WAKER = re.compile(r"\b(?:nothing|nobody|no one|no|not|never|without|won't|doesn't|can't|cannot|"
+                       r"didn't|isn't|if|unless|should|could|might)\b[^.;:\n]{0,60}$", re.I)
+
+
+def names_waker(text: str) -> bool:
+    """The agent says what will wake it, and does not say that nothing will."""
+    flat = " ".join(text.split())
+    return any(not _NO_WAKER.search(flat[max(0, m.start() - 80):m.start()]) for m in _WAKER.finditer(flat))
+
+
 def claims_blocker(text: str) -> bool:
     """A stated obstacle, not a denial of one ("nothing is blocked", "looks blocked and isn't")."""
     flat = " ".join(text.split())
+    covered = names_waker(flat)
     for match in _BLOCKER.finditer(flat):
         before, after = flat[max(0, match.start() - 60):match.start()], flat[match.end():match.end() + 30]
         if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.search(after):
+            continue
+        if covered and _WAIT.match(match.group()):
             continue
         return True
     return False

@@ -589,10 +589,17 @@ self`.
 
 ## Watchers
 
-A watcher is anything that starts a turn without a person or mail: a timer, a
-cron job, a loop, a script that types into a session. Every wake rereads the
+A watcher here is something you set up to start your own turns: a timer, a cron
+job, a loop, a script that types into your session. Every wake rereads the
 session's whole context, so a noisy watcher can use up an account and change
-nothing. Orchestra mail already wakes a member; never build a watcher for it.
+nothing. These rules do not cover services the user runs, such as agent-nudge.
+Leave those alone.
+
+Do not build a watcher for mail that already wakes an idle seat; "Which acts
+wake an idle seat" lists it. A `status`, or a `tell` without `STATE`, wakes
+nobody when its `NEED` is `none`. To follow an owner's progress, use
+`tasks --task ID --wait SECONDS`. An `agy` seat without a verified terminal still
+needs its background `wait`; see "Hooks and wake behaviour".
 
 - **Let the script do the work.** It fetches, compares, filters, and records,
   with no model call. When nothing needs a decision, no session wakes.
@@ -613,10 +620,11 @@ nothing. Orchestra mail already wakes a member; never build a watcher for it.
   do it in a fresh session or sub-agent, not on top of a long history.
 - **Give it an end:** the condition or date after which the script stops itself.
 
-If two wakes in a row led to no action, fix or remove the trigger before
-anything else. Checking is not progress: progress is a fix, a decision, or a
-closed item. With nothing unblocked, say what you are waiting for and stop. An
-idle player is fine.
+If two wakes in a row from your watcher led to no action, fix or remove its
+trigger before anything else. Checking is not progress: progress is a fix, a
+decision, or a closed item. With nothing unblocked, stop; an idle player is
+fine. If an assigned task is stuck, send `ACT block` first, because nobody reads
+a player's pane.
 
 ## Hooks and wake behaviour
 

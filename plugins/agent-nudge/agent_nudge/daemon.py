@@ -57,12 +57,12 @@ MODES = ("dry-run", "live")
 # The old text asked for "something that will wake you". One agent built a timer that
 # woke its own long session 565 times in four days. So ask for a script that does the
 # checking, and accept a quiet wait as an answer.
-WATCH = ("a script or background wait that does the checking itself and wakes you only when "
-         "there is something for you to do")
+WATCH = ("a script or background wait that does the checking itself, wakes you only when "
+         "there is something for you to do, and ends on its own")
 GENERIC = ("[agent-nudge] You have been idle for {minutes} min. Is your goal done, or are you "
            "blocked? If anything is still unblocked, continue with it. If you are only waiting, "
-           "that is fine: say what for and what will wake you, then stop. If nothing will wake "
-           f"you, set up {WATCH}.")
+           "that is fine: say what for and what will wake you, then stop. If you are waiting "
+           f"and nothing will wake you, set up {WATCH}.")
 MAIL = ("[agent-nudge] {unread} Agent Orchestra message{plural} arrived while you were idle "
         "(oldest {age} min) and nothing woke you. Read your orchestra inbox and act on it.")
 PUSHBACK = ("[agent-nudge] It sounds like an obstacle has you stopped. Can you do something about "
@@ -82,9 +82,9 @@ PLAYER_HUMAN_QUESTION = (
     "sent it by mail and are waiting on the conductor, say so plainly without asking the user here."
 )
 POINTED = ("[agent-nudge] You have been idle for {minutes} min after saying you would act when "
-           "something changes, and nothing is watching for it on this screen. If a script or "
-           "mail already covers it, name it and stop. Otherwise check it now. If it is still "
-           f"pending, set up {WATCH}, then stop.")
+           "something changes, and nothing is watching for it on this screen. Check it now. "
+           "If it is still pending and something that will wake you already covers it, name it and "
+           f"stop. Otherwise set up {WATCH}, then stop.")
 
 
 def home() -> Path:
